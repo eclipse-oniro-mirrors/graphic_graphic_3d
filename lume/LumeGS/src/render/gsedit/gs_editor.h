@@ -75,6 +75,10 @@ public:
     // pushes an action to the stack
     void PushActionToStack(const GsEditAction& action);
 
+    // replaces the whole editor stack in one go (single perActionDataBuffer
+    // recreation instead of one per action)
+    void SetActionStack(const BASE_NS::vector<GsEditAction>& actions);
+
     // deletes the last element from the stack and returns the index of the deleted action
     uint32_t PopActionFromStack();
 

@@ -16,6 +16,7 @@
 #include "render_node_gs_floater_v2_1.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
 #include <limits>
 
@@ -351,6 +352,41 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
 {
     // Multi-frame state machine: while pipeline is active (stage_ != IDLE),
     // preserve hasPendingFloaterRemoval_ and skip re-initialization.
+    if (stage_ == Stage::DONE) {
+        // One frame after COMPACT -- but with frame buffering the COMPACT
+        // dispatch may still be in flight on the GPU, so poll the compact
+        // count across a few DONE frames before finalizing. An empty list is
+        // only accepted as genuine when the detection counters committed no
+        // candidates at all.
+        uint32_t compactCount = 0u;
+        if (IsValid(resources_.compactIndexBuffer)) {
+            auto& gpu = context_->GetGpuResourceManager();
+            if (void* mapped = gpu.MapBufferMemory(resources_.compactIndexBuffer.GetHandle()); mapped) {
+                BASE_NS::CloneData(&compactCount, sizeof(compactCount), mapped, sizeof(compactCount));
+                gpu.UnmapBuffer(resources_.compactIndexBuffer.GetHandle());
+            }
+        }
+        // An empty compact list is only trusted when the detection counters
+        // committed no candidates at all. lastGlobals_ holds the last
+        // successful globals read (the final peel decision), which survives
+        // the frame-buffering lag.
+        const bool hadCandidates = lastGlobals_.cumulativeCount > 0u || lastGlobals_.candidateListCount > 0u;
+        if (compactCount == 0u && hadCandidates && doneFrames_ < 4u) {
+            ++doneFrames_;
+            return;
+        }
+        const bool success = FinishFloaterRemovalRun(compactCount);
+        doneFrames_ = 0u;
+        ReleaseTaskResources();
+        stage_ = Stage::IDLE;
+        hasPendingFloaterRemoval_ = false;
+        if (gsEditStore_) {
+            gsEditStore_->SetFloaterRemovalInProgress(false);
+            gsEditStore_->SetFloaterRemovalProgress(1.0f);
+            gsEditStore_->TriggerFloaterRemovalCallback(success);
+        }
+        return;
+    }
     if (stage_ != Stage::IDLE) {
         // Report progress to the data store for the JS layer to poll.
         if (gsEditStore_ && hasPendingFloaterRemoval_) {
@@ -359,11 +395,14 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
         }
         // Re-upload params for the current peel round (updated in RecordPeel).
         if (stage_ == Stage::PEEL) {
+            // Observe the previous peel's counters on EVERY peel (the first
+            // read shows the post-PREPARE reset state, later reads show the
+            // real per-peel decision numbers).
+            const uint32_t reason = ObserveStopReason();
             // Auto-stop: check if the GPU wrote a stop reason for the
             // previous peel. The globals buffer is host-visible and the
             // previous frame's GPU work is guaranteed complete by now.
             if (peelsCompleted_ >= MINIMUM_PEELS) {
-                const uint32_t reason = ObserveStopReason();
                 if (reason != 0u) {
                     CORE_LOG_I("RenderNodeGsFloaterV21: auto-stop after %u peel(s), reason=%u",
                         peelsCompleted_, reason);
@@ -373,8 +412,13 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
             }
             FillGpuParams();
             if (!UploadGpuParams()) {
+                CORE_LOG_E("[FloaterRemoval] PEEL frame %u: UploadGpuParams failed", peelsCompleted_);
                 errorState_ = true;
             }
+        }
+        if (stage_ == Stage::COMPACT) {
+            // Final counters of the last peel (no further PEEL frame follows).
+            ObserveStopReason();
         }
         return;
     }
@@ -425,6 +469,7 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     // fall back to the default GS render resolution.
     auto* renderData = defaultGsStore_->GetGsRenderData();
     if (!renderData) {
+        CORE_LOG_E("[FloaterRemoval] start blocked: GsRenderData is null");
         return;
     }
     if (renderWidth_ == 0u || renderHeight_ == 0u) {
@@ -433,6 +478,11 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
         renderHeight_ = resolution.y;
     }
     if (renderWidth_ == 0u || renderHeight_ == 0u) {
+        // Would leave the request stuck on the stack forever: abort cleanly.
+        CORE_LOG_E("[FloaterRemoval] abort: zero render resolution (gs store %ux%u)", renderWidth_, renderHeight_);
+        PopPendingFloaterRemovalRequest();
+        gsEditStore_->SetFloaterRemovalInProgress(false);
+        gsEditStore_->TriggerFloaterRemovalCallback(false);
         return;
     }
 
@@ -441,14 +491,9 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     const GpuBufferDesc splatDesc = gpu.GetBufferDescriptor(gsHandlesCache_.gsSplatData.GetHandle());
     gaussianCount_ = splatDesc.byteSize / GS_SPLAT_DATA_STRIDE;
 
-    // D17: zero-Gaussian guard -- push FloaterRemoval marker only, return early.
-    if (gaussianCount_ == 0u || gaussianCount_ == INVALID_GAUSSIAN_ID) {
-        hasPendingFloaterRemoval_ = true;
-        return;
-    }
-
     // Create or resize buffers for this frame's pipeline.
     if (!CreateTaskResources()) {
+        CORE_LOG_E("[FloaterRemoval] start blocked: CreateTaskResources failed");
         errorState_ = true;
         return;
     }
@@ -456,6 +501,7 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     // D19: fill and upload GpuFrameParams once at pipeline start.
     FillGpuParams();
     if (!UploadGpuParams()) {
+        CORE_LOG_E("[FloaterRemoval] start blocked: UploadGpuParams failed");
         errorState_ = true;
         return;
     }
@@ -464,6 +510,7 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     stage_ = Stage::PREPARE_SCENE;
     currentPeel_ = 0u;
     peelsCompleted_ = 0u;
+    doneFrames_ = 0u;
     // Mark pipeline in progress so SaveToPLY defers export until completion.
     gsEditStore_->SetFloaterRemovalInProgress(true);
 }
@@ -482,6 +529,17 @@ void RenderNodeGsFloaterV21::CacheReadOnlyHandles()
     gsHandlesCache_.gsHarmonicsDataRef = renderData->gsHarmonicsDataRef;
     gsHandlesCache_.gsIndicesRef = renderData->gsIndicesRef;
     gsHandlesCache_.sampler = renderData->sampler;
+    // Per-run index spaces: detection must render the CURRENT edited splat
+    // buffer (published by RenderNodeGsRender every frame), so each decayed
+    // FloaterRemovalRemove op carries indices valid at its own stack position
+    // under deterministic stack replay. Fall back to the immutable buffer
+    // when the editor has not published one (editor disabled).
+    if (gsEditStore_) {
+        RenderHandleReference edited = gsEditStore_->GetEditedSplatBuffer();
+        if (RenderHandleUtil::IsValid(edited.GetHandle())) {
+            gsHandlesCache_.gsSplatData = BASE_NS::move(edited);
+        }
+    }
 }
 
 bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
@@ -491,9 +549,9 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
     }
     // D11: Only check the TOP of the stack (O(1)). A user-initiated
     // FloaterRemoval has FloaterRemovalOptions params and sits at the top
-    // when first pushed. After we process it, we push SelectByIndex +
-    // RemoveSelected + FloaterRemoval(NoParams marker), so the top becomes
-    // the NoParams marker -- which we skip.
+    // when first pushed. After we process it, the finished run pops the
+    // request and pushes one decayed FloaterRemovalRemove op, whose params
+    // are not FloaterRemovalOptions -- which we skip.
     const auto& stack = gsEditStore_->GetEditActionStack();
     if (stack.empty()) {
         return false;
@@ -514,12 +572,13 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
 
     // Read camera from the current rendering camera data store.
     if (!cameraStore_) {
-        CORE_LOG_E("RenderNodeGsFloaterV21: camera data store not available");
+        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: camera data store not available", options->taskId);
         return false;
     }
     const auto& cameras = cameraStore_->GetCameras();
     if (cameras.empty()) {
-        CORE_LOG_E("RenderNodeGsFloaterV21: no cameras available");
+        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: no cameras available in the camera store",
+            options->taskId);
         return false;
     }
     const auto& cam = cameras[0u];
@@ -532,6 +591,11 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
     if (width > 0u && height > 0u) {
         renderWidth_ = width;
         renderHeight_ = height;
+    }
+    if (renderWidth_ == 0u || renderHeight_ == 0u) {
+        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: zero render resolution (cam %ux%u)", options->taskId,
+            width, height);
+        return false;
     }
 
     // Compute intrinsics from projection matrix (same formula as the old JS layer).
@@ -595,6 +659,7 @@ uint32_t RenderNodeGsFloaterV21::ObserveStopReason()
     GpuGlobalCounters counters;
     BASE_NS::CloneData(&counters, sizeof(GpuGlobalCounters), mapped, sizeof(GpuGlobalCounters));
     gpu.UnmapBuffer(resources_.globals.GetHandle());
+    lastGlobals_ = counters;
     return counters.stopReason;
 }
 
@@ -1280,104 +1345,115 @@ void RenderNodeGsFloaterV21::RecordCompactPass(IRenderCommandList& commandList)
     RecordComputeBarrier(commandList);
 }
 
-void RenderNodeGsFloaterV21::PushFloaterRemovalMarkerOnly()
+void RenderNodeGsFloaterV21::PopPendingFloaterRemovalRequest()
 {
-    // D17/RC2: push only the FloaterRemoval marker -- no SelectByIndex/RemoveSelected.
-    // Pop the user-initiated FloaterRemoval that triggered this pipeline run
-    // so it does not linger on the stack and confuse undo logic.
+    // Zero-floater / error runs leave no trace on the edit stack: pop the
+    // user-initiated FloaterRemoval request so undo is not affected. Decayed
+    // FloaterRemovalRemove ops of previous runs (if any) stay untouched.
     if (!gsEditStore_) {
         return;
     }
     const auto& stack = gsEditStore_->GetEditActionStack();
     if (!stack.empty() && stack.back().type == GsEditActionType::FloaterRemoval) {
         if (stack.back().params && stack.back().params->IsFloaterRemovalOptions()) {
-            (void)gsEditStore_->PopGsEditAction(); // pop user action
+            (void)gsEditStore_->PopGsEditAction();
+            CORE_LOG_E("[FloaterRemoval] pending request popped from the stack");
         }
     }
-    GsEditAction action;
-    action.type = GsEditActionType::FloaterRemoval;
-    action.cameraViewMatrix = cameraViewMatrix_;
-    action.cameraViewProjMatrix = cameraProjMatrix_;
-    action.params = BASE_NS::make_shared<GS_EDIT_PARAMS::NoParams>();
-    [[maybe_unused]] auto _ = gsEditStore_->PushGsEditAction(action);
 }
 
-void RenderNodeGsFloaterV21::PushEditActions([[maybe_unused]] IRenderCommandList& commandList)
+bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
 {
-    if (!gsEditStore_) {
-        return;
+    if (!gsEditStore_ || !context_) {
+        CORE_LOG_E("[FloaterRemoval] finish failed: stores missing (gsEditStore=%d context=%d)",
+            gsEditStore_ != nullptr ? 1 : 0, context_ != nullptr ? 1 : 0);
+        return false;
     }
-    // Multi-pass accumulation: when a previous FloaterRemoval triple already
-    // sits on the stack below the user action, we restructure to accumulate
-    // SelectByIndex entries before a single RemoveSelected. This ensures all
-    // floater indices remain in original-splat space and only ONE compaction
-    // runs, producing the correct union (F_old | F_new) for SaveToPLY.
-    //
-    // Stack before (second call): [..., SelectByIndex(F_old), RemoveSelected,
-    //   FloaterRemoval(marker_old), FloaterRemoval(user)]
-    // Stack after:  [..., SelectByIndex(F_old), SelectByIndex(F_new),
-    //   RemoveSelected, FloaterRemoval(marker_new)]
-    //
-    // SelectByIndex accumulates in the selection mask (does NOT clear it --
-    // see gsedit_select_index.comp and RequiresSelectionClear=false).
-    {
-        const auto& stack = gsEditStore_->GetEditActionStack();
-        const size_t sz = stack.size();
-        // The user's FloaterRemoval(fx>0) is on top. Below it: marker, RemoveSelected.
-        if (sz >= 4u &&
-            stack[sz - 1u].type == GsEditActionType::FloaterRemoval &&
-            stack[sz - 2u].type == GsEditActionType::FloaterRemoval &&
-            stack[sz - 3u].type == GsEditActionType::RemoveSelected) {
-            // Pop user action and old marker.
-            (void)gsEditStore_->PopGsEditAction(); // user FloaterRemoval
-            (void)gsEditStore_->PopGsEditAction(); // old marker
-            // Pop old RemoveSelected; keep existing SelectByIndex(s).
-            (void)gsEditStore_->PopGsEditAction(); // old RemoveSelected
+    // The user request must still be on top. If undo removed it mid-run,
+    // leave the stack exactly as the user made it.
+    const auto& stack = gsEditStore_->GetEditActionStack();
+    if (stack.empty() || stack.back().type != GsEditActionType::FloaterRemoval || !stack.back().params ||
+        !stack.back().params->IsFloaterRemovalOptions()) {
+        CORE_LOG_E("[FloaterRemoval] finish aborted: request no longer on stack top (size=%u topType=%u)",
+            static_cast<uint32_t>(stack.size()), stack.empty() ? 0xffffffffu : static_cast<uint32_t>(stack.back().type));
+        return false;
+    }
+    const Math::Mat4X4 cameraView = stack.back().cameraViewMatrix;
+    const Math::Mat4X4 cameraProj = stack.back().cameraViewProjMatrix;
+    (void)gsEditStore_->PopGsEditAction(); // user request
+
+    // Read the freshly detected floater indices written by the COMPACT pass
+    // (the count was polled by the DONE frames). Indices are in the space of
+    // the splat buffer detection rendered -- the edited buffer published by
+    // RenderNodeGsRender, see CacheReadOnlyHandles.
+    BASE_NS::vector<uint32_t> fresh;
+    if (compactCount > 0u) {
+        if (compactCount > gaussianCount_ || !IsValid(resources_.compactIndexBuffer)) {
+            CORE_LOG_E("[FloaterRemoval] finish: compact count %u rejected (gaussians=%u bufferValid=%d)",
+                compactCount, gaussianCount_, IsValid(resources_.compactIndexBuffer) ? 1 : 0);
+            return false;
+        }
+        auto& gpu = context_->GetGpuResourceManager();
+        if (void* mapped = gpu.MapBufferMemory(resources_.compactIndexBuffer.GetHandle()); mapped) {
+            fresh.resize(compactCount);
+            BASE_NS::CloneData(fresh.data(), compactCount * sizeof(uint32_t),
+                static_cast<const uint8_t*>(mapped) + sizeof(uint32_t), compactCount * sizeof(uint32_t));
+            gpu.UnmapBuffer(resources_.compactIndexBuffer.GetHandle());
+        } else {
+            CORE_LOG_E("[FloaterRemoval] finish: failed to map the compact index buffer");
+            return false;
         }
     }
 
-    // Push SelectByIndex with the compacted index buffer (accumulates with
-    // any existing SelectByIndex in the selection mask).
-    {
-        GsEditAction action;
-        action.type = GsEditActionType::SelectByIndex;
-        action.cameraViewMatrix = cameraViewMatrix_;
-        action.cameraViewProjMatrix = cameraProjMatrix_;
-        auto params = BASE_NS::make_shared<GS_EDIT_PARAMS::SelectByIndex>();
-        params->buffer = resources_.compactIndexBuffer;
-        params->bufSize = gaussianCount_;
-        params->indices = nullptr;
-        action.params = params;
-        [[maybe_unused]] auto _ = gsEditStore_->PushGsEditAction(action);
+    // Per-run semantics: each run pushes its own decayed FloaterRemovalRemove
+    // op (no union merge, no completion marker). The fresh indices live in the
+    // space of the splat buffer detection rendered -- the edited buffer
+    // published by RenderNodeGsRender (see CacheReadOnlyHandles). Under
+    // deterministic stack replay that is exactly the state at this op's stack
+    // position, so the indices stay valid for the op's lifetime; undo is a
+    // plain pop_last of the newest op.
+    if (fresh.empty()) {
+        CORE_LOG_E("[FloaterRemoval] finish: zero floaters detected, request popped without trace");
+        return true;
     }
 
-    // Push RemoveSelected (single compaction removes all accumulated floaters).
-    {
-        GsEditAction action;
-        action.type = GsEditActionType::RemoveSelected;
-        action.cameraViewMatrix = cameraViewMatrix_;
-        action.cameraViewProjMatrix = cameraProjMatrix_;
-        action.params = BASE_NS::make_shared<GS_EDIT_PARAMS::NoParams>();
-        [[maybe_unused]] auto _ = gsEditStore_->PushGsEditAction(action);
+    // Upload the list for the decayed op: a host-visible buffer written by
+    // the CPU here and read by the mask-build shader during later replays
+    // (GpuFrameParams pattern). Layout: [count, idx0, idx1, ...].
+    const uint32_t count = static_cast<uint32_t>(fresh.size());
+    BASE_NS::vector<uint8_t> upload(UINT_BYTES * (count + 1u), 0u);
+    BASE_NS::CloneData(upload.data(), UINT_BYTES, &count, UINT_BYTES);
+    BASE_NS::CloneData(upload.data() + UINT_BYTES, count * UINT_BYTES, fresh.data(), count * UINT_BYTES);
+
+    GpuBufferDesc listDesc;
+    listDesc.usageFlags = STORAGE_BUFFER_USAGE;
+    listDesc.memoryPropertyFlags = HOST_UPLOAD_MEMORY;
+    listDesc.engineCreationFlags =
+        EngineBufferCreationFlagBits::CORE_ENGINE_BUFFER_CREATION_DYNAMIC_BARRIERS |
+        EngineBufferCreationFlagBits::CORE_ENGINE_BUFFER_CREATION_CREATE_IMMEDIATE;
+    listDesc.byteSize = static_cast<uint32_t>(upload.size());
+    auto listBuffer = context_->GetGpuResourceManager().Create(
+        BASE_NS::string("V21.FloaterRemoveList_") + BASE_NS::to_string(floaterListGeneration_++), listDesc, upload);
+    if (!IsValid(listBuffer)) {
+        CORE_LOG_E("[FloaterRemoval] finish failed: could not create the floater list buffer");
+        return false;
     }
 
-    // Push FloaterRemoval marker (top of stack for O(1) undo check).
-    // Use NoParams as sentinel to distinguish from user-initiated
-    // FloaterRemoval (which has FloaterRemovalOptions).
+    auto removeParams = BASE_NS::make_shared<GS_EDIT_PARAMS::FloaterRemovalRemove>();
+    removeParams->indices = listBuffer;
+    removeParams->count = count;
     {
-        GsEditAction action;
-        action.type = GsEditActionType::FloaterRemoval;
-        action.cameraViewMatrix = cameraViewMatrix_;
-        action.cameraViewProjMatrix = cameraProjMatrix_;
-        action.params = BASE_NS::make_shared<GS_EDIT_PARAMS::NoParams>();
-        [[maybe_unused]] auto _ = gsEditStore_->PushGsEditAction(action);
+        GsEditAction removeAction;
+        removeAction.type = GsEditActionType::FloaterRemovalRemove;
+        removeAction.cameraViewMatrix = cameraView;
+        removeAction.cameraViewProjMatrix = cameraProj;
+        removeAction.params = removeParams;
+        [[maybe_unused]] const uint32_t pushed = gsEditStore_->PushGsEditAction(removeAction);
     }
 
-    // Do NOT call MarkStackAsExecuted() here. PushGsEditAction sets
-    // actionStackUpdated_ = true, which lets RenderNodeGsRender pick up
-    // and execute SelectByIndex + RemoveSelected on the next frame.
-    // Calling MarkStackAsExecuted() would suppress that processing.
+    return true;
 }
+
 
 void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
 {
@@ -1385,9 +1461,10 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         return;
     }
 
-    // D17: zero-Gaussian guard -- push marker only, return early.
+    // D17: zero-Gaussian guard -- leave no trace, return early.
     if (gaussianCount_ == 0u || gaussianCount_ == INVALID_GAUSSIAN_ID) {
-        PushFloaterRemovalMarkerOnly();
+        CORE_LOG_E("[FloaterRemoval] abort: zero/invalid gaussian count %u", gaussianCount_);
+        PopPendingFloaterRemovalRequest();
         stage_ = Stage::IDLE;
         hasPendingFloaterRemoval_ = false;
         if (gsEditStore_) {
@@ -1397,9 +1474,11 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         return;
     }
 
-    // RC2: if error occurred during PreExecuteFrame, push marker only.
+    // RC2: if error occurred during PreExecuteFrame, leave no trace.
     if (errorState_ || !resourcesReady_ || !pipelinesReady_) {
-        PushFloaterRemovalMarkerOnly();
+        CORE_LOG_E("[FloaterRemoval] abort: errorState=%d resourcesReady=%d pipelinesReady=%d", errorState_ ? 1 : 0,
+            resourcesReady_ ? 1 : 0, pipelinesReady_ ? 1 : 0);
+        PopPendingFloaterRemovalRequest();
         stage_ = Stage::IDLE;
         hasPendingFloaterRemoval_ = false;
         if (gsEditStore_) {
@@ -1414,7 +1493,8 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::PREPARE_SCENE: {
             RecordPrepareScene(commandList);
             if (errorState_) {
-                PushFloaterRemovalMarkerOnly();
+                CORE_LOG_E("[FloaterRemoval] abort in PREPARE_SCENE");
+                PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
             }
@@ -1423,7 +1503,8 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::SORT_CAMERA: {
             RecordSortCamera(commandList);
             if (errorState_) {
-                PushFloaterRemovalMarkerOnly();
+                CORE_LOG_E("[FloaterRemoval] abort in SORT_CAMERA");
+                PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
             }
@@ -1432,7 +1513,8 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::PEEL: {
             RecordPeel(commandList);
             if (errorState_) {
-                PushFloaterRemovalMarkerOnly();
+                CORE_LOG_E("[FloaterRemoval] abort in PEEL round %u", currentPeel_);
+                PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
                 break;
@@ -1445,10 +1527,10 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         }
         case Stage::COMPACT: {
             RecordCompactPass(commandList);
-            PushEditActions(commandList);
-            ReleaseTaskResources();
-            stage_ = Stage::IDLE;
-            hasPendingFloaterRemoval_ = false;
+            // Defer the stack push and the host read-back of the compact list
+            // to the next frame (Stage::DONE): the GPU has not executed this
+            // dispatch yet, and reading same-frame GPU output is forbidden.
+            stage_ = Stage::DONE;
             break;
         }
         default: {

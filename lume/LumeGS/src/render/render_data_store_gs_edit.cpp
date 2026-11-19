@@ -102,6 +102,10 @@ uint32_t RenderDataStoreGsEdit::PopGsEditAction()
 {
     editActionStack_.pop_back();
     actionStackUpdated_ = true;
+    // Pending camera updates for popped actions would index past the (now
+    // shorter) stack in UpdateCameras; remaining actions already had their
+    // push-time cameras applied by earlier UpdateCameras calls.
+    queuedCameraUpdates_.clear();
     return static_cast<uint32_t>(editActionStack_.size());
 }
 
@@ -257,6 +261,16 @@ void RenderDataStoreGsEdit::SetFloaterRemovalTaskId(uint64_t id)
 uint64_t RenderDataStoreGsEdit::GetFloaterRemovalTaskId() const
 {
     return floaterRemovalTaskId_;
+}
+
+void RenderDataStoreGsEdit::SetEditedSplatBuffer(const RENDER_NS::RenderHandleReference& buffer)
+{
+    editedSplatBuffer_ = buffer;
+}
+
+RENDER_NS::RenderHandleReference RenderDataStoreGsEdit::GetEditedSplatBuffer() const
+{
+    return editedSplatBuffer_;
 }
 
 void RenderDataStoreGsEdit::UpdateExportModelStatus()

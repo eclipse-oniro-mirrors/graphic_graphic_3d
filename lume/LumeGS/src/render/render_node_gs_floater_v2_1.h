@@ -59,7 +59,7 @@ namespace GS {
  *   D11: FloaterRemoval pushed LAST (stack top) for O(1) undo check.
  *   D12: All config thresholds baked into source; no external param.
  *   D16: SelectByIndex + v2_1_compact_indices.comp replaces SelectByMask.
- *   D17: Zero-Gaussian guard -- if count==0, push FloaterRemoval marker only.
+ *   D17: Zero-Gaussian guard -- if count==0, pop the request without a trace.
  *   D19: GpuFrameParams kept as private member, uploaded per peel frame.
  *   CC3:  ExecuteFrame is a multi-frame state machine (PREPARE->SORT->PEEL x15->COMPACT).
  *   CC4:  Buffer creation uses GsSplatData stride (64 bytes).
@@ -234,7 +234,8 @@ private:
     static constexpr uint32_t INVALID_GAUSSIAN_ID = 0xffffffffu;
 
     // Multi-frame state machine: each ExecuteFrame call advances one stage.
-    // Frame 1: PREPARE_SCENE  Frame 2: SORT_CAMERA  Frame 3..17: PEEL  Frame 18: COMPACT
+    // Frame 1: PREPARE_SCENE  Frame 2: SORT_CAMERA  Frame 3..17: PEEL
+    // Frame 18: COMPACT  Frame 19: DONE (read list, push decayed edit op)
     enum class Stage : uint32_t {
         IDLE = 0u,
         PREPARE_SCENE = 1u,
@@ -278,13 +279,27 @@ private:
     void RecordRadixSort(RENDER_NS::IRenderCommandList& commandList);
     void RecordPeel(RENDER_NS::IRenderCommandList& commandList);
     void RecordCompactPass(RENDER_NS::IRenderCommandList& commandList);
-    void PushEditActions([[maybe_unused]] RENDER_NS::IRenderCommandList& commandList);
 
     // Read stopReason from the globals buffer (host-visible). Returns the
     // stop reason value (0 = NONE = keep peeling). Called from PreExecuteFrame
     // during PEEL stage -- the previous frame's GPU work is guaranteed complete.
     uint32_t ObserveStopReason();
-    void PushFloaterRemovalMarkerOnly();
+
+    // Removes the user-initiated FloaterRemoval request from the stack top,
+    // leaving no trace of the failed/empty run (decayed FloaterRemovalRemove
+    // ops of previous runs, if any, stay untouched). Used by the
+    // zero-Gaussian guard and error paths.
+    void PopPendingFloaterRemovalRequest();
+
+    // Called one frame after the COMPACT pass (Stage::DONE). The GPU may lag
+    // the CPU by a couple of buffered frames, so the compact list count is
+    // polled across several DONE frames before the run is finalized: an empty
+    // list is only accepted as genuine when the detection counters say no
+    // candidates were ever committed. On success reads the list and pushes
+    // ONE decayed FloaterRemovalRemove op for this run (per-run semantics:
+    // no union merge, no completion marker; undo is a plain pop_last).
+    // Returns true on success.
+    bool FinishFloaterRemovalRun(uint32_t compactCount);
 
     void RecordWeightedPass(RENDER_NS::IRenderCommandList& commandList, bool applyCumulativeMask = true);
     void RecordOpaquePass(RENDER_NS::IRenderCommandList& commandList, bool applyCumulativeMask = true);
@@ -334,9 +349,18 @@ private:
     bool errorState_{false};
 
     // Multi-frame pipeline state.
-    Stage stage_{Stage::IDLE};
-    uint32_t currentPeel_{0u};
-    uint32_t peelsCompleted_{0u};
+    Stage stage_ { Stage::IDLE };
+    uint32_t currentPeel_ { 0u };
+    uint32_t peelsCompleted_ { 0u };
+
+    // Latest globals snapshot from ObserveStopReason (lags the GPU by the
+    // frame-buffering depth; used as the "detection had candidates" gate).
+    GpuGlobalCounters lastGlobals_ {};
+    // Generation counter for unique per-run list buffer names.
+    uint32_t floaterListGeneration_ { 0u };
+    // DONE-stage retry state: the compact dispatch may still be in flight on
+    // the GPU when the first DONE frame reads the list.
+    uint32_t doneFrames_ { 0u };
 };
 
 } // namespace GS

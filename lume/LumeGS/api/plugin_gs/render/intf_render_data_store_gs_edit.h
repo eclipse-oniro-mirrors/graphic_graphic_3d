@@ -61,6 +61,7 @@ enum class GsEditActionType : uint32_t {
     Transform,
     ColorSelection,
     FloaterRemoval,
+    FloaterRemovalRemove,
 
     NumActions, // not a valid action, used for acquiring the number of actions
 };
@@ -116,6 +117,18 @@ struct FloaterRemovalOptions : IGsEditActionParams {
     uint32_t mode { 0u }; // FloaterRemovalMode::SINGLE_VIEW
     uint64_t taskId { 0u }; // unique ID to correlate with the JS FloaterRemovalTask
     bool IsFloaterRemovalOptions() const override { return true; }
+};
+
+// Decayed "remove floaters by index" edit op produced by one completed floater
+// detection run (per-run semantics: one op per run, no union merge). It
+// removes exactly the listed splats via a private mask and never touches the
+// shared selection buffer. Indices are in the splat space of the buffer
+// detection rendered -- the edited buffer published by RenderNodeGsRender at
+// push time; under deterministic stack replay that is exactly the state at
+// this op's stack position. Buffer layout is [count, idx0, idx1, ...].
+struct FloaterRemovalRemove : IGsEditActionParams {
+    RENDER_NS::RenderHandleReference indices;
+    uint32_t count { 0u };
 };
 
 struct NoParams : IGsEditActionParams {};
@@ -181,6 +194,13 @@ public:
         BASE_NS::Math::Vec3& rayOrigin, BASE_NS::Math::Vec3& rayDir, Export3DBoxCb cb) = 0;
 
     virtual BASE_NS::pair<BASE_NS::Math::Vec3, BASE_NS::Math::Vec3> GetRecommended3DBoxRay() const = 0;
+
+    // Edited splat buffer published by RenderNodeGsRender each frame
+    // (GsEditor::GetGsEditedBuffer()). The floater detection node renders
+    // this buffer so each decayed op carries indices valid at its stack
+    // position; empty until the editor has executed a stack.
+    virtual void SetEditedSplatBuffer(const RENDER_NS::RenderHandleReference& buffer) = 0;
+    virtual RENDER_NS::RenderHandleReference GetEditedSplatBuffer() const = 0;
 
     // Floater removal pipeline spans multiple frames (PREPARE -> SORT -> PEEL x15
     // -> COMPACT). When in progress, SaveToPLY must defer the export until the

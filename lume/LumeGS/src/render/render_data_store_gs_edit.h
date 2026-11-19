@@ -144,6 +144,11 @@ public:
     void SetFloaterRemovalTaskId(uint64_t id) override;
     uint64_t GetFloaterRemovalTaskId() const override;
 
+    // floater detection input: the edited splat buffer published by
+    // RenderNodeGsRender (see SetEditedSplatBuffer)
+    void SetEditedSplatBuffer(const RENDER_NS::RenderHandleReference& buffer) override;
+    RENDER_NS::RenderHandleReference GetEditedSplatBuffer() const override;
+
 private:
     CORE_NS::IFileManager& fileManager_;
     RENDER_NS::IRenderContext& context_;
@@ -176,6 +181,7 @@ private:
     FloaterRemovalCb floaterRemovalCb_ {};
     float floaterRemovalProgress_ { 0.0f };
     uint64_t floaterRemovalTaskId_ { 0u };
+    RENDER_NS::RenderHandleReference editedSplatBuffer_;
 };
 } // namespace GS
 

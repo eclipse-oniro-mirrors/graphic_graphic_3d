@@ -91,9 +91,8 @@ protected:
         const ActionExecutionContext& context) override;
 };
 
-// No-op executor for FloaterRemoval marker action. The actual floater removal
-// is handled by RenderNodeGsFloaterV21; this executor only satisfies the
-// ExecuteStack lookup so MarkStackAsExecuted is reached.
+// No-op executor for a pending FloaterRemoval request while the detection
+// RenderNodeGsFloaterV21 pipeline is running; actual removal is handled there.
 class FloaterRemovalExecutor : public IActionExecutor {
 public:
     explicit FloaterRemovalExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
@@ -125,6 +124,78 @@ public:
     }
 
     void PreparePushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) override;
+};
+
+// Decayed "remove floaters by index" op (one per completed detection run).
+// Runs three DEDICATED shaders (gsedit_floater_prep / gsedit_floater_build_mask
+// / gsedit_floater_compact) against the action's frozen index list and a
+// private remove mask owned by this executor. No gsedit select/remove/
+// update-indirect shader is reused, so none of their selection semantics can
+// leak in: the shared selection buffer is neither read nor written and the
+// private mask is fully cleared by the prep pass before every build.
+class FloaterRemovalRemoveExecutor : public IActionExecutor {
+public:
+    explicit FloaterRemovalRemoveExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
+    ~FloaterRemovalRemoveExecutor() override;
+
+    void Execute(RENDER_NS::IRenderCommandList& cmdList, const GsEditAction& action,
+        const ActionExecutionContext& context) override;
+
+    void CalculateDescriptorCounts(
+        RENDER_NS::IRenderNodeContextManager& contextMgr, RENDER_NS::DescriptorCounts& dc) override;
+
+    void CreateDescriptorSets(RENDER_NS::IRenderNodeContextManager& contextMgr) override;
+
+    bool ModifiesSplatBuffer() const override
+    {
+        return true;
+    }
+    bool IsSelectionAction() const override
+    {
+        return false;
+    }
+    bool RequiresSelectionClear() const override
+    {
+        return false;
+    }
+    // The executor runs its own prep pass (clear private mask + turn the
+    // indirect counter into a consuming pass) before the compaction, so the
+    // generic indirect setup must be skipped.
+    bool NeedsIndirectDispatchSetup() const override
+    {
+        return false;
+    }
+
+    void PreparePushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) override;
+
+private:
+    struct PsoData {
+        RENDER_NS::RenderHandle psoHandle;
+        RENDER_NS::PushConstant pushConstant;
+    };
+
+    struct Pass {
+        RENDER_NS::RenderHandle shader;
+        RENDER_NS::PipelineLayout pipelineLayout;
+        RENDER_NS::IDescriptorSetBinder::Ptr binder;
+        PsoData pso {};
+        bool psoResolved { false };
+    };
+
+    PsoData& ResolvePso(Pass& pass);
+    bool EnsureRemoveMaskBuffer(const ActionExecutionContext& context, uint32_t numSplats);
+
+    RENDER_NS::IRenderNodeContextManager* contextMgr_ { nullptr };
+
+    // prep: binding 0 = counter buffer, binding 1 = private mask.
+    Pass prepPass_;
+    // mask build: binding 0 = private mask, binding 1 = frozen index list.
+    Pass buildPass_;
+    // compaction: generic 8-binding layout, binding 3 = private mask.
+    Pass compactPass_;
+
+    RENDER_NS::RenderHandleReference removeMaskBuffer_;
+    uint32_t removeMaskGeneration_ { 0u };
 };
 
 }  // namespace GS

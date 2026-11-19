@@ -1686,10 +1686,7 @@ void RenderNodeGsRender::PreExecuteFrame()
     // add edit actions to editor
     if (gsEditor_ && dataStoreEdit_ && dataStoreEdit_->HasActionStackBeendUpdated()) {
         dataStoreEdit_->UpdateCameras(cameraViewMatrix_, cameraProjMatrix_);
-        gsEditor_->ClearActionStack();
-        for (const GsEditAction& editAction : dataStoreEdit_->GetEditActionStack()) {
-            gsEditor_->PushActionToStack(editAction);
-        }
+        gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
     }
     if (recreateDescriptorSets) {
         RecreateDescriptorSets();
@@ -1894,18 +1891,23 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             }
 
             if (dataStoreEdit_->HasActionStackBeendUpdated()) {
-                const auto& editStack = dataStoreEdit_->GetEditActionStack();
-                if (!editStack.empty()) {
-                    if (gsEditor_->ExecuteStack(cmdList)) {
-                        dataStoreEdit_->MarkStackAsExecuted();
-                    }
-                } else {
-                    gsEditor_->ExecuteStack(cmdList);
+                // Re-sync the editor's stack copy at execution time: the floater
+                // detection node pops the pending request and pushes the decayed
+                // op during ITS PreExecuteFrame -- i.e. after this node's
+                // PreExecuteFrame already copied the stack. Executing that stale
+                // copy would run the no-op request and MarkStackAsExecuted would
+                // then swallow the freshly pushed decayed op (it never replays).
+                gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
+                if (gsEditor_->ExecuteStack(cmdList)) {
                     dataStoreEdit_->MarkStackAsExecuted();
                 }
             }
 
             gsHandlesCache_.gsSplatDataRender = gsEditor_->GetGsEditedBuffer();
+            // Publish the edited buffer for the floater detection node: it
+            // renders this buffer so each decayed FloaterRemovalRemove op
+            // carries indices valid at its own stack position.
+            dataStoreEdit_->SetEditedSplatBuffer(gsHandlesCache_.gsSplatDataRender);
             bool buffersDifferent = dataStore_->GetGsRenderData()->gsSplatData.GetHandle() !=
                                     gsHandlesCache_.gsSplatDataRender.GetHandle();
             bool shouldExport = (buffersDifferent || aiEditDirty) && dataStoreEdit_->IsExportModelFlagEnabled();

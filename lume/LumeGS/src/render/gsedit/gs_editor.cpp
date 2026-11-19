@@ -135,6 +135,8 @@ void GsEditor::InitializeExecutors()
     actionExecutors_[GsEditActionType::SelectByMask] = make_unique<SelectByMaskExecutor>(renderNodeContextMgr_);
     actionExecutors_[GsEditActionType::Transform] = make_unique<TransformSelectedExecutor>(renderNodeContextMgr_);
     actionExecutors_[GsEditActionType::FloaterRemoval] = make_unique<FloaterRemovalExecutor>(renderNodeContextMgr_);
+    actionExecutors_[GsEditActionType::FloaterRemovalRemove] =
+        make_unique<FloaterRemovalRemoveExecutor>(renderNodeContextMgr_);
 }
 
 void GsEditor::RegisterActionExecutor(GsEditActionType actionType, unique_ptr<IActionExecutor> executor)
@@ -251,6 +253,12 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
 void GsEditor::PushActionToStack(const GsEditAction& action)
 {
     editActionStack_.push_back(action);
+    RecreateActionCameraMatrixBuffer();
+}
+
+void GsEditor::SetActionStack(const BASE_NS::vector<GsEditAction>& actions)
+{
+    editActionStack_ = actions;
     RecreateActionCameraMatrixBuffer();
 }
 

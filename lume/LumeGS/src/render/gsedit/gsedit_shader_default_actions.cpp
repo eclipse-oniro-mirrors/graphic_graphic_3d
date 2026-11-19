@@ -315,3 +315,265 @@ void FloaterRemovalExecutor::PreparePushConstantData(const GsEditAction& action,
     (void)action;
     (void)pcData;
 }
+
+namespace {
+inline void GetDescriptorCountsFromLayout(const RENDER_NS::PipelineLayout& pl, const uint32_t setIdx,
+    const uint32_t setCount, RENDER_NS::DescriptorCounts& descriptorCounts)
+{
+    const auto& bindings = pl.descriptorSetLayouts[setIdx].bindings;
+    descriptorCounts.counts.reserve(descriptorCounts.counts.size() + bindings.size());
+    for (const auto& bindingRef : bindings) {
+        descriptorCounts.counts.emplace_back(
+            RENDER_NS::DescriptorCounts::TypedCount { bindingRef.descriptorType, bindingRef.descriptorCount * setCount });
+    }
+}
+
+// Barriers between the sub-dispatches of the fused floater-removal executor,
+// same pattern as the inter-action barriers in GsEditor::ExecuteStack.
+constexpr RENDER_NS::GeneralBarrier FUSED_COMPUTE_WRITE{
+    RENDER_NS::AccessFlagBits::CORE_ACCESS_SHADER_WRITE_BIT,
+    RENDER_NS::PipelineStageFlagBits::CORE_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+};
+constexpr RENDER_NS::GeneralBarrier FUSED_COMPUTE_READ_WRITE{
+    RENDER_NS::AccessFlagBits::CORE_ACCESS_SHADER_READ_BIT | RENDER_NS::AccessFlagBits::CORE_ACCESS_SHADER_WRITE_BIT,
+    RENDER_NS::PipelineStageFlagBits::CORE_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+};
+
+// Push constant of gsedit_floater_prep.comp / gsedit_floater_build_mask.comp.
+struct FloaterPrepPushData {
+    uint32_t numInitialSplats;  // > 0 on the first modifying pass, else 0
+    uint32_t maxNumSplats;      // immutable splat count
+    uint32_t pad0;
+    uint32_t pad1;
+};
+struct FloaterBuildPushData {
+    uint32_t listCount;      // frozen index list length
+    uint32_t maxNumSplats;   // immutable splat count
+    uint32_t pad0;
+    uint32_t pad1;
+};
+static_assert(sizeof(FloaterPrepPushData) == 16u);
+static_assert(sizeof(FloaterBuildPushData) == 16u);
+}  // namespace
+
+FloaterRemovalRemoveExecutor::FloaterRemovalRemoveExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr)
+    : contextMgr_(contextMgr)
+{}
+
+FloaterRemovalRemoveExecutor::~FloaterRemovalRemoveExecutor()
+{
+    removeMaskBuffer_ = {};
+}
+
+FloaterRemovalRemoveExecutor::PsoData& FloaterRemovalRemoveExecutor::ResolvePso(Pass& pass)
+{
+    if (pass.psoResolved) {
+        return pass.pso;
+    }
+    const auto& shaderMgr = contextMgr_->GetShaderManager();
+    constexpr size_t maxSpecializationFlagCount { 4u };
+    uint32_t specializationFlags[maxSpecializationFlagCount] = {};
+    const auto& sscv = shaderMgr.GetReflectionSpecialization(pass.shader);
+    const size_t maxSpecializations = BASE_NS::Math::min(maxSpecializationFlagCount, sscv.constants.size());
+    for (size_t idx = 0; idx < maxSpecializations; ++idx) {
+        const auto& ref = sscv.constants[idx];
+        const uint32_t constantId = ref.offset / sizeof(uint32_t);
+        if (ref.id == 0u && constantId < maxSpecializationFlagCount) {
+            specializationFlags[constantId] = 0xFFFFffff;
+        }
+    }
+    const RENDER_NS::ShaderSpecializationConstantDataView spec{
+        { sscv.constants.data(), maxSpecializations }, { specializationFlags, maxSpecializations }};
+    pass.pso.psoHandle = contextMgr_->GetPsoManager().GetComputePsoHandle(pass.shader, pass.pipelineLayout, spec);
+    pass.pso.pushConstant = pass.pipelineLayout.pushConstant;
+    pass.psoResolved = true;
+    return pass.pso;
+}
+
+void FloaterRemovalRemoveExecutor::CalculateDescriptorCounts(
+    RENDER_NS::IRenderNodeContextManager& contextMgr, RENDER_NS::DescriptorCounts& dc)
+{
+    auto& shaderMgr = contextMgr.GetShaderManager();
+
+    // Dedicated floater-removal shaders; no gsedit select/remove/indirect
+    // shader is reused, so none of their selection semantics can leak in.
+    // prep + build share the two-storage-buffer floater layout (16B push),
+    // compact uses the generic one (128B push).
+    prepPass_.shader = shaderMgr.GetShaderHandle("gsshaders://computeshader/gsedit/gsedit_floater_prep.shader");
+    prepPass_.pipelineLayout = shaderMgr.GetPipelineLayout(
+        shaderMgr.GetPipelineLayoutHandle("gspipelinelayouts://gsedit_floater.shaderpl"));
+    GetDescriptorCountsFromLayout(prepPass_.pipelineLayout, 0u, 1u, dc);
+
+    buildPass_.shader = shaderMgr.GetShaderHandle("gsshaders://computeshader/gsedit/gsedit_floater_build_mask.shader");
+    buildPass_.pipelineLayout = shaderMgr.GetPipelineLayout(
+        shaderMgr.GetPipelineLayoutHandle("gspipelinelayouts://gsedit_floater.shaderpl"));
+    GetDescriptorCountsFromLayout(buildPass_.pipelineLayout, 0u, 1u, dc);
+
+    compactPass_.shader = shaderMgr.GetShaderHandle("gsshaders://computeshader/gsedit/gsedit_floater_compact.shader");
+    compactPass_.pipelineLayout =
+        shaderMgr.GetPipelineLayout(shaderMgr.GetPipelineLayoutHandle("gspipelinelayouts://gsedit_generic.shaderpl"));
+    GetDescriptorCountsFromLayout(compactPass_.pipelineLayout, 0u, 1u, dc);
+
+    // Loud asset checks: an invalid handle means the shader/layout did not
+    // make it into the build (stale rofs), and removeFloaters would abort.
+    if (!RENDER_NS::RenderHandleUtil::IsValid(prepPass_.shader)) {
+        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_prep.shader (stale build/rofs?)");
+    }
+    if (!RENDER_NS::RenderHandleUtil::IsValid(buildPass_.shader)) {
+        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_build_mask.shader (stale build/rofs?)");
+    }
+    if (!RENDER_NS::RenderHandleUtil::IsValid(compactPass_.shader)) {
+        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_compact.shader (stale build/rofs?)");
+    }
+}
+
+void FloaterRemovalRemoveExecutor::CreateDescriptorSets(RENDER_NS::IRenderNodeContextManager& contextMgr)
+{
+    auto& descriptorSetMgr = contextMgr.GetDescriptorSetManager();
+    for (Pass* pass : { &prepPass_, &buildPass_, &compactPass_ }) {
+        const RENDER_NS::RenderHandle setDescHandle = descriptorSetMgr.CreateDescriptorSet(0u, pass->pipelineLayout);
+        pass->binder = descriptorSetMgr.CreateDescriptorSetBinder(
+            setDescHandle, pass->pipelineLayout.descriptorSetLayouts[0u].bindings);
+    }
+}
+
+bool FloaterRemovalRemoveExecutor::EnsureRemoveMaskBuffer(
+    const ActionExecutionContext& context, uint32_t numSplats)
+{
+    (void)context;
+    auto& gpuResourceMgr = contextMgr_->GetGpuResourceManager();
+    const uint32_t maskBytes = (numSplats + 1u) * sizeof(uint32_t);
+    if (removeMaskBuffer_) {
+        const uint32_t currentBytes = gpuResourceMgr.GetBufferDescriptor(removeMaskBuffer_.GetHandle()).byteSize;
+        if (currentBytes >= maskBytes) {
+            return true;
+        }
+        // Model with more splats was loaded: recreate. The prep pass clears
+        // the full range every replay, so stale bits cannot leak either way.
+        removeMaskBuffer_ = {};
+    }
+    // Zero-initialized: the prep pass re-clears the full range before every
+    // build, this only covers the very first replay.
+    BASE_NS::vector<uint8_t> zeros(maskBytes, 0u);
+    RENDER_NS::GpuBufferDesc desc;
+    // TRANSFER_DST is required: the creation-time initial-data upload is a
+    // deferred vkCmdCopyBuffer into this buffer (VVL: VUID-vkCmdCopyBuffer-dstBuffer-00120).
+    desc.usageFlags = RENDER_NS::BufferUsageFlagBits::CORE_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                      RENDER_NS::BufferUsageFlagBits::CORE_BUFFER_USAGE_TRANSFER_DST_BIT;
+    desc.memoryPropertyFlags = RENDER_NS::MemoryPropertyFlagBits::CORE_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    desc.engineCreationFlags = RENDER_NS::EngineBufferCreationFlagBits::CORE_ENGINE_BUFFER_CREATION_DYNAMIC_BARRIERS;
+    desc.byteSize = maskBytes;
+    removeMaskBuffer_ = gpuResourceMgr.Create(
+        BASE_NS::string("GsEditFloaterRemoveMask_") + BASE_NS::to_string(removeMaskGeneration_++), desc, zeros);
+    if (!removeMaskBuffer_) {
+        CORE_LOG_E("FloaterRemovalRemoveExecutor: failed to create the private remove mask buffer");
+        return false;
+    }
+    return true;
+}
+
+void FloaterRemovalRemoveExecutor::Execute(
+    RENDER_NS::IRenderCommandList& cmdList, const GsEditAction& action, const ActionExecutionContext& context)
+{
+    if (!contextMgr_ || !prepPass_.binder || !buildPass_.binder || !compactPass_.binder) {
+        CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: Descriptor set binders not created!");
+        return;
+    }
+    // static_pointer_cast lives in the global namespace in LumeBase, NOT in
+    // BASE_NS (shared_ptr.h defines it after BASE_END_NAMESPACE()).
+    const auto params = static_pointer_cast<GS_EDIT_PARAMS::FloaterRemovalRemove>(action.params);
+    if (!params || !params->indices) {
+        CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: params is null!");
+        return;
+    }
+
+    const uint32_t numSplats =
+        context.renderData ? static_cast<uint32_t>(context.renderData->gaussianPositions.size()) : 0u;
+    if (numSplats == 0u) {
+        CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: no splats in the edit context!");
+        return;
+    }
+    if (!EnsureRemoveMaskBuffer(context, numSplats)) {
+        return;
+    }
+
+    const RENDER_NS::RenderHandle indirectHandle = context.indirectDispatchBuffer.GetHandle();
+    const RENDER_NS::RenderHandle maskHandle = removeMaskBuffer_.GetHandle();
+
+    // Pass 1: dedicated prep shader -- clears the PRIVATE remove mask over
+    // its full range (so stale bits from undone runs cannot leak) and turns
+    // the indirect counter into a consuming pass (prevCounter = live count,
+    // counter = 0). It never touches the shared selection buffer.
+    {
+        const PsoData& pso = ResolvePso(prepPass_);
+        cmdList.BindPipeline(pso.psoHandle);
+        prepPass_.binder->BindBuffer(0u, indirectHandle, 0);
+        prepPass_.binder->BindBuffer(1u, maskHandle, 0);
+        const auto& setHandle = prepPass_.binder->GetDescriptorSetHandle();
+        cmdList.UpdateDescriptorSet(setHandle, prepPass_.binder->GetDescriptorSetLayoutBindingResources());
+        cmdList.BindDescriptorSet(0, setHandle);
+        const FloaterPrepPushData prepPc {
+            context.modifyingPassIdx == 0u ? numSplats : 0u, numSplats, 0u, 0u };
+        cmdList.PushConstant(pso.pushConstant, reinterpret_cast<const uint8_t*>(&prepPc));
+        cmdList.Dispatch((numSplats + 1u + GS_EDIT_WORKGROUP_SIZE - 1u) / GS_EDIT_WORKGROUP_SIZE, 1u, 1u);
+    }
+    cmdList.CustomMemoryBarrier(FUSED_COMPUTE_WRITE, FUSED_COMPUTE_READ_WRITE);
+    cmdList.AddCustomBarrierPoint();
+
+    // Pass 2: build the private remove mask from the frozen index list
+    // ([0] = count, [1..count] = splat indices valid at this op's stack
+    // position). The list is bound per action.
+    if (params->count > 0u) {
+        const PsoData& pso = ResolvePso(buildPass_);
+        cmdList.BindPipeline(pso.psoHandle);
+        buildPass_.binder->BindBuffer(0u, maskHandle, 0);
+        buildPass_.binder->BindBuffer(1u, params->indices.GetHandle(), 0);
+        const auto& setHandle = buildPass_.binder->GetDescriptorSetHandle();
+        cmdList.UpdateDescriptorSet(setHandle, buildPass_.binder->GetDescriptorSetLayoutBindingResources());
+        cmdList.BindDescriptorSet(0, setHandle);
+        const FloaterBuildPushData buildPc { params->count, numSplats, 0u, 0u };
+        cmdList.PushConstant(pso.pushConstant, reinterpret_cast<const uint8_t*>(&buildPc));
+        cmdList.Dispatch((params->count + GS_EDIT_WORKGROUP_SIZE - 1u) / GS_EDIT_WORKGROUP_SIZE, 1u, 1u);
+        cmdList.CustomMemoryBarrier(FUSED_COMPUTE_WRITE, FUSED_COMPUTE_READ_WRITE);
+        cmdList.AddCustomBarrierPoint();
+    }
+
+    // Pass 3: dedicated compaction shader -- drops splats flagged in the
+    // private mask and counts survivors. The mask is NOT consumed here (the
+    // prep pass clears it before the next build) and the shared selection
+    // buffer is neither read nor written, so a preceding selectByMask or
+    // selectByRect survives this op.
+    {
+        const PsoData& pso = ResolvePso(compactPass_);
+        cmdList.BindPipeline(pso.psoHandle);
+        compactPass_.binder->BindBuffer(0u, context.immutableSplatData.GetHandle(), 0);
+        compactPass_.binder->BindBuffer(1u, context.gsEditSplatData0.GetHandle(), 0);
+        compactPass_.binder->BindBuffer(2u, context.gsEditSplatData1.GetHandle(), 0);
+        compactPass_.binder->BindBuffer(3u, maskHandle, 0);
+        compactPass_.binder->BindBuffer(4u, indirectHandle, 0);
+        compactPass_.binder->BindBuffer(5u, context.perActionDataBuffer.GetHandle(), 0);
+        compactPass_.binder->BindBuffer(6u, context.cameraUniformBuffer.GetHandle(), 0);
+        compactPass_.binder->BindBuffer(7u, context.gsDynamicDataBuffer.GetHandle(), 0);
+        const auto& setHandle = compactPass_.binder->GetDescriptorSetHandle();
+        cmdList.UpdateDescriptorSet(setHandle, compactPass_.binder->GetDescriptorSetLayoutBindingResources());
+        cmdList.BindDescriptorSet(0, setHandle);
+
+        GsEditPushConstantData pcData {};
+        pcData.editCommon.bufferFlipIndex = context.bufferPingPong ? 1u : 0u;
+        pcData.editCommon.editPassIndex = context.modifyingPassIdx;
+        pcData.editCommon.actionIndex = context.actionIndex;
+
+        BASE_NS::ByteArray pushConstantData(GS_EDIT_PUSH_CONSTANT_MAX_SIZE);
+        BASE_NS::CloneData(
+            &pushConstantData.GetData()[0], GS_EDIT_PUSH_CONSTANT_MAX_SIZE, &pcData, GS_EDIT_PUSH_CONSTANT_MAX_SIZE);
+        cmdList.PushConstant(pso.pushConstant, &pushConstantData.GetData()[0]);
+
+        cmdList.DispatchIndirect(context.indirectDispatchBuffer.GetHandle(), 0);
+    }
+}
+
+void FloaterRemovalRemoveExecutor::PreparePushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData)
+{
+    (void)action;
+    (void)pcData;
+}

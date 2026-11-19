@@ -1,0 +1,58 @@
+#version 460 core
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_ARB_shading_language_420pack : enable
+
+// Dedicated setup pass of the fused floater-removal op. Unlike
+// gsedit_update_indirect_args this shader has no coupling to the shared
+// selection buffer: binding 1 is the op's PRIVATE remove mask, cleared over
+// the full range so stale bits (e.g. from a run whose edits were undone
+// since) can never leak into the current replay.
+//
+//   binding 0 - indirect dispatch counter (x, y, z, counter, prevCounter)
+//   binding 1 - floater remove mask, size maxNumSplats + 1
+
+#include "3d/shaders/common/3d_dm_structures_common.h"
+#include "common/gs_struct_common.h"
+#include "common/gs_common.h"
+#include "common/gs_edit_common.h"
+
+layout(set = 0, binding = 0, std430) restrict buffer indirectDispatchCounterBuffer
+{
+    IndirectEditDispatchCounterBuffer indirectCounter;
+};
+
+layout(set = 0, binding = 1, std430) restrict buffer floaterRemoveMaskBuffer
+{
+    uint floaterRemoveMask[];
+};
+
+layout(push_constant, std430) uniform uEditPushConstant
+{
+    // > 0: first modifying pass, derive the live count from the immutable
+    //      splat buffer size; 0: derive it from the counter itself.
+    uint numInitialSplats;
+    // immutable splat count, bounds the mask clear (mask has maxNumSplats+1)
+    uint maxNumSplats;
+    uint pad0;
+    uint pad1;
+} uPc;
+
+layout(local_size_x = GS_EDIT_WORKGROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
+void main()
+{
+    const uint globalId = gl_GlobalInvocationID.x;
+
+    if (globalId <= uPc.maxNumSplats) {
+        floaterRemoveMask[globalId] = 0u;
+    }
+
+    if (globalId == 0u) {
+        const uint numSplats = uPc.numInitialSplats > 0u ? uPc.numInitialSplats : indirectCounter.counter;
+        indirectCounter.x = (numSplats + GS_EDIT_WORKGROUP_SIZE - 1u) / GS_EDIT_WORKGROUP_SIZE;
+        indirectCounter.y = 1u;
+        indirectCounter.z = 1u;
+        // consuming pass: iterate the live count, count survivors fresh
+        indirectCounter.prevCounter = numSplats;
+        indirectCounter.counter = 0u;
+    }
+}
