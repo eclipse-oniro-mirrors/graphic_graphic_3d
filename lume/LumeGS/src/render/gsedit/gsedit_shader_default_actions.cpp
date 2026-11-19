@@ -414,17 +414,6 @@ void FloaterRemovalRemoveExecutor::CalculateDescriptorCounts(
         shaderMgr.GetPipelineLayout(shaderMgr.GetPipelineLayoutHandle("gspipelinelayouts://gsedit_generic.shaderpl"));
     GetDescriptorCountsFromLayout(compactPass_.pipelineLayout, 0u, 1u, dc);
 
-    // Loud asset checks: an invalid handle means the shader/layout did not
-    // make it into the build (stale rofs), and removeFloaters would abort.
-    if (!RENDER_NS::RenderHandleUtil::IsValid(prepPass_.shader)) {
-        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_prep.shader (stale build/rofs?)");
-    }
-    if (!RENDER_NS::RenderHandleUtil::IsValid(buildPass_.shader)) {
-        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_build_mask.shader (stale build/rofs?)");
-    }
-    if (!RENDER_NS::RenderHandleUtil::IsValid(compactPass_.shader)) {
-        CORE_LOG_E("[FloaterRemoval] asset missing: gsedit_floater_compact.shader (stale build/rofs?)");
-    }
 }
 
 void FloaterRemovalRemoveExecutor::CreateDescriptorSets(RENDER_NS::IRenderNodeContextManager& contextMgr)

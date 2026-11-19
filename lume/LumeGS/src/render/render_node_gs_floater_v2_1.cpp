@@ -16,7 +16,6 @@
 #include "render_node_gs_floater_v2_1.h"
 
 #include <algorithm>
-#include <cinttypes>
 #include <cmath>
 #include <limits>
 
@@ -412,7 +411,6 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
             }
             FillGpuParams();
             if (!UploadGpuParams()) {
-                CORE_LOG_E("[FloaterRemoval] PEEL frame %u: UploadGpuParams failed", peelsCompleted_);
                 errorState_ = true;
             }
         }
@@ -469,7 +467,6 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     // fall back to the default GS render resolution.
     auto* renderData = defaultGsStore_->GetGsRenderData();
     if (!renderData) {
-        CORE_LOG_E("[FloaterRemoval] start blocked: GsRenderData is null");
         return;
     }
     if (renderWidth_ == 0u || renderHeight_ == 0u) {
@@ -479,7 +476,6 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     }
     if (renderWidth_ == 0u || renderHeight_ == 0u) {
         // Would leave the request stuck on the stack forever: abort cleanly.
-        CORE_LOG_E("[FloaterRemoval] abort: zero render resolution (gs store %ux%u)", renderWidth_, renderHeight_);
         PopPendingFloaterRemovalRequest();
         gsEditStore_->SetFloaterRemovalInProgress(false);
         gsEditStore_->TriggerFloaterRemovalCallback(false);
@@ -493,7 +489,6 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
 
     // Create or resize buffers for this frame's pipeline.
     if (!CreateTaskResources()) {
-        CORE_LOG_E("[FloaterRemoval] start blocked: CreateTaskResources failed");
         errorState_ = true;
         return;
     }
@@ -501,7 +496,6 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     // D19: fill and upload GpuFrameParams once at pipeline start.
     FillGpuParams();
     if (!UploadGpuParams()) {
-        CORE_LOG_E("[FloaterRemoval] start blocked: UploadGpuParams failed");
         errorState_ = true;
         return;
     }
@@ -572,13 +566,12 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
 
     // Read camera from the current rendering camera data store.
     if (!cameraStore_) {
-        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: camera data store not available", options->taskId);
+        CORE_LOG_E("RenderNodeGsFloaterV21: camera data store not available");
         return false;
     }
     const auto& cameras = cameraStore_->GetCameras();
     if (cameras.empty()) {
-        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: no cameras available in the camera store",
-            options->taskId);
+        CORE_LOG_E("RenderNodeGsFloaterV21: no cameras available");
         return false;
     }
     const auto& cam = cameras[0u];
@@ -593,8 +586,6 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
         renderHeight_ = height;
     }
     if (renderWidth_ == 0u || renderHeight_ == 0u) {
-        CORE_LOG_E("[FloaterRemoval] taskId=%" PRIu64 " abort: zero render resolution (cam %ux%u)", options->taskId,
-            width, height);
         return false;
     }
 
@@ -1357,7 +1348,6 @@ void RenderNodeGsFloaterV21::PopPendingFloaterRemovalRequest()
     if (!stack.empty() && stack.back().type == GsEditActionType::FloaterRemoval) {
         if (stack.back().params && stack.back().params->IsFloaterRemovalOptions()) {
             (void)gsEditStore_->PopGsEditAction();
-            CORE_LOG_E("[FloaterRemoval] pending request popped from the stack");
         }
     }
 }
@@ -1365,8 +1355,6 @@ void RenderNodeGsFloaterV21::PopPendingFloaterRemovalRequest()
 bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
 {
     if (!gsEditStore_ || !context_) {
-        CORE_LOG_E("[FloaterRemoval] finish failed: stores missing (gsEditStore=%d context=%d)",
-            gsEditStore_ != nullptr ? 1 : 0, context_ != nullptr ? 1 : 0);
         return false;
     }
     // The user request must still be on top. If undo removed it mid-run,
@@ -1374,8 +1362,6 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
     const auto& stack = gsEditStore_->GetEditActionStack();
     if (stack.empty() || stack.back().type != GsEditActionType::FloaterRemoval || !stack.back().params ||
         !stack.back().params->IsFloaterRemovalOptions()) {
-        CORE_LOG_E("[FloaterRemoval] finish aborted: request no longer on stack top (size=%u topType=%u)",
-            static_cast<uint32_t>(stack.size()), stack.empty() ? 0xffffffffu : static_cast<uint32_t>(stack.back().type));
         return false;
     }
     const Math::Mat4X4 cameraView = stack.back().cameraViewMatrix;
@@ -1389,8 +1375,6 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
     BASE_NS::vector<uint32_t> fresh;
     if (compactCount > 0u) {
         if (compactCount > gaussianCount_ || !IsValid(resources_.compactIndexBuffer)) {
-            CORE_LOG_E("[FloaterRemoval] finish: compact count %u rejected (gaussians=%u bufferValid=%d)",
-                compactCount, gaussianCount_, IsValid(resources_.compactIndexBuffer) ? 1 : 0);
             return false;
         }
         auto& gpu = context_->GetGpuResourceManager();
@@ -1400,7 +1384,6 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
                 static_cast<const uint8_t*>(mapped) + sizeof(uint32_t), compactCount * sizeof(uint32_t));
             gpu.UnmapBuffer(resources_.compactIndexBuffer.GetHandle());
         } else {
-            CORE_LOG_E("[FloaterRemoval] finish: failed to map the compact index buffer");
             return false;
         }
     }
@@ -1413,7 +1396,6 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
     // position, so the indices stay valid for the op's lifetime; undo is a
     // plain pop_last of the newest op.
     if (fresh.empty()) {
-        CORE_LOG_E("[FloaterRemoval] finish: zero floaters detected, request popped without trace");
         return true;
     }
 
@@ -1435,7 +1417,6 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
     auto listBuffer = context_->GetGpuResourceManager().Create(
         BASE_NS::string("V21.FloaterRemoveList_") + BASE_NS::to_string(floaterListGeneration_++), listDesc, upload);
     if (!IsValid(listBuffer)) {
-        CORE_LOG_E("[FloaterRemoval] finish failed: could not create the floater list buffer");
         return false;
     }
 
@@ -1463,7 +1444,6 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
 
     // D17: zero-Gaussian guard -- leave no trace, return early.
     if (gaussianCount_ == 0u || gaussianCount_ == INVALID_GAUSSIAN_ID) {
-        CORE_LOG_E("[FloaterRemoval] abort: zero/invalid gaussian count %u", gaussianCount_);
         PopPendingFloaterRemovalRequest();
         stage_ = Stage::IDLE;
         hasPendingFloaterRemoval_ = false;
@@ -1476,8 +1456,6 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
 
     // RC2: if error occurred during PreExecuteFrame, leave no trace.
     if (errorState_ || !resourcesReady_ || !pipelinesReady_) {
-        CORE_LOG_E("[FloaterRemoval] abort: errorState=%d resourcesReady=%d pipelinesReady=%d", errorState_ ? 1 : 0,
-            resourcesReady_ ? 1 : 0, pipelinesReady_ ? 1 : 0);
         PopPendingFloaterRemovalRequest();
         stage_ = Stage::IDLE;
         hasPendingFloaterRemoval_ = false;
@@ -1493,7 +1471,6 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::PREPARE_SCENE: {
             RecordPrepareScene(commandList);
             if (errorState_) {
-                CORE_LOG_E("[FloaterRemoval] abort in PREPARE_SCENE");
                 PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
@@ -1503,7 +1480,6 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::SORT_CAMERA: {
             RecordSortCamera(commandList);
             if (errorState_) {
-                CORE_LOG_E("[FloaterRemoval] abort in SORT_CAMERA");
                 PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
@@ -1513,7 +1489,6 @@ void RenderNodeGsFloaterV21::ExecuteFrame(IRenderCommandList& commandList)
         case Stage::PEEL: {
             RecordPeel(commandList);
             if (errorState_) {
-                CORE_LOG_E("[FloaterRemoval] abort in PEEL round %u", currentPeel_);
                 PopPendingFloaterRemovalRequest();
                 stage_ = Stage::IDLE;
                 hasPendingFloaterRemoval_ = false;
