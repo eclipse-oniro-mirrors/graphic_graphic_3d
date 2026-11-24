@@ -94,12 +94,18 @@ uint32_t RenderDataStoreGsEdit::PushGsEditAction(const GsEditAction editAction)
 
     const uint32_t actionIdx = static_cast<uint32_t>(editActionStack_.size() - 1u);
     queuedCameraUpdates_.push_back(actionIdx);
+    CORE_LOG_E("[R4DBG] PushGsEditAction type=%u size=%u", (unsigned)editAction.type,
+        (unsigned)editActionStack_.size());
 
     return actionIdx;
 }
 
 uint32_t RenderDataStoreGsEdit::PopGsEditAction()
 {
+    if (!editActionStack_.empty()) {
+        CORE_LOG_E("[R4DBG] PopGsEditAction type=%u sizeBefore=%u", (unsigned)editActionStack_.back().type,
+            (unsigned)editActionStack_.size());
+    }
     editActionStack_.pop_back();
     actionStackUpdated_ = true;
     // Pending camera updates for popped actions would index past the (now
@@ -121,6 +127,7 @@ bool RenderDataStoreGsEdit::HasActionStackBeendUpdated() const
 
 void RenderDataStoreGsEdit::MarkStackAsExecuted()
 {
+    CORE_LOG_E("[R4DBG] MarkStackAsExecuted");
     actionStackUpdated_ = false;
 }
 

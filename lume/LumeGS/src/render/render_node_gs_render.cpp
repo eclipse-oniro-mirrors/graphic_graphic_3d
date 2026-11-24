@@ -94,6 +94,8 @@ inline uint64_t FindFirstSetBitIndex(uint64_t mask)
     return 64u;
 }
 
+static uint32_t g_r4dbgFrame = 0;
+
 inline void CalculateDescriptorCounts(
     const PipelineLayout& pl, const uint32_t setIdx, const uint32_t setCount, DescriptorCounts& descriptorCounts)
 {
@@ -708,6 +710,13 @@ bool RenderNodeGsRender::UpdateCameraUBO(GsRenderData* renderData)
 
     cameraProjMatrix_ = projMatrix;
     cameraViewMatrix_ = viewMatrix;
+    g_r4dbgFrame++;
+    if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
+        CORE_LOG_E("[R4DBG] GS cam: cameras=%u idx=%u projXX=%.3f projYY=%.3f projZZ=%.3f projZW=%.3f "
+                   "viewZZ=%.3f viewZW=%.3f",
+            (unsigned)cameras.size(), (unsigned)cameraIdx_, projMatrix.x.x, projMatrix.y.y, projMatrix.z.z,
+            projMatrix.z.w, viewMatrix.z.z, viewMatrix.z.w);
+    }
 
 #if RENDER_HAS_VULKAN_BACKEND || RENDER_HAS_MALEOON_BACKEND
     if (xegBackend_) {
@@ -1688,6 +1697,14 @@ void RenderNodeGsRender::PreExecuteFrame()
         dataStoreEdit_->UpdateCameras(cameraViewMatrix_, cameraProjMatrix_);
         gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
     }
+    g_r4dbgFrame++;
+    if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
+        const bool editUpdated = gsEditor_ && dataStoreEdit_ && dataStoreEdit_->HasActionStackBeendUpdated();
+        CORE_LOG_E("[R4DBG] frame %u: editUpdated=%d stackSize=%u editDataStore=%d",
+            g_r4dbgFrame, editUpdated ? 1 : 0,
+            (unsigned)(dataStoreEdit_ ? dataStoreEdit_->GetEditActionStack().size() : 0u),
+            dataStoreEdit_ ? 1 : 0);
+    }
     if (recreateDescriptorSets) {
         RecreateDescriptorSets();
     }
@@ -1912,6 +1929,15 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             // renders this buffer so each decayed FloaterRemovalRemove op
             // carries indices valid at its own stack position.
             dataStoreEdit_->SetEditedSplatBuffer(gsHandlesCache_.gsSplatDataRender);
+            if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
+                CORE_LOG_E("[R4DBG] publish: renderSplats id=%u orig id=%u diff=%d",
+                    (unsigned)gsHandlesCache_.gsSplatDataRender.GetHandle().id,
+                    (unsigned)dataStore_->GetGsRenderData()->gsSplatData.GetHandle().id,
+                    dataStore_->GetGsRenderData()->gsSplatData.GetHandle() !=
+                            gsHandlesCache_.gsSplatDataRender.GetHandle()
+                        ? 1
+                        : 0);
+            }
             bool buffersDifferent = dataStore_->GetGsRenderData()->gsSplatData.GetHandle() !=
                                     gsHandlesCache_.gsSplatDataRender.GetHandle();
             bool shouldExport = (buffersDifferent || aiEditDirty) && dataStoreEdit_->IsExportModelFlagEnabled();

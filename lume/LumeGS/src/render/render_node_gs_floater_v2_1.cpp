@@ -316,6 +316,8 @@ void RenderNodeGsFloaterV21::InitNode(IRenderNodeContextManager& context)
     CreatePipelineStates();
     nearestSampler_ = context.GetGpuResourceManager().GetSamplerHandle("CORE_DEFAULT_SAMPLER_NEAREST_CLAMP");
     pipelinesReady_ = PipelinesReady() && RenderHandleUtil::IsValid(nearestSampler_);
+    CORE_LOG_E("[R4DBG] Floater InitNode: pipelinesReady=%d samplerValid=%d", PipelinesReady() ? 1 : 0,
+        RenderHandleUtil::IsValid(nearestSampler_) ? 1 : 0);
 
     // Create FrameParams UBO once in InitNode (same pattern as
     // render_node_gs_render.cpp camera UBO). Reused every frame, never
@@ -347,8 +349,16 @@ void RenderNodeGsFloaterV21::ParseInputs()
     defaultGsDataStoreName_ = parsedDefaultGsName.empty() ? string(DEFAULT_GS_DATA_STORE_NAME) : parsedDefaultGsName;
 }
 
+static uint32_t g_r4dbgPreFrames = 0;
+
 void RenderNodeGsFloaterV21::PreExecuteFrame()
 {
+    g_r4dbgPreFrames++;
+    if (g_r4dbgPreFrames <= 5u || g_r4dbgPreFrames % 100u == 0u) {
+        CORE_LOG_E("[R4DBG] Floater PreFrame %u: stage=%u pending=%d cacheValid=%d splatId=%u",
+            g_r4dbgPreFrames, (unsigned)stage_, hasPendingFloaterRemoval_ ? 1 : 0,
+            gsHandlesCache_.IsValid() ? 1 : 0, (unsigned)gsHandlesCache_.gsSplatData.GetHandle().id);
+    }
     // Multi-frame state machine: while pipeline is active (stage_ != IDLE),
     // preserve hasPendingFloaterRemoval_ and skip re-initialization.
     if (stage_ == Stage::DONE) {
