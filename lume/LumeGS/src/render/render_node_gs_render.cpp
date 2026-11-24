@@ -1731,6 +1731,10 @@ void RenderNodeGsRender::PreExecuteFrame()
 
 void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
 {
+    static uint32_t r4dbgEnterCount = 0;
+    ++r4dbgEnterCount;
+    CORE_LOG_E("[R4DBG-CHECK] ExecuteFrame enter #%u (CORE_LOG_E macro path)", r4dbgEnterCount);
+    R4DBG("[R4DBG-CHECK] ExecuteFrame enter #%u (direct CORE_NS::Log path)", r4dbgEnterCount);
     /**
      *  NOTE: Currently support for multi-gs rendering is not guaranteed to always
      *        be correct if objects with ASTC spherical harmonics textuers are used.
