@@ -1898,7 +1898,11 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
                 // copy would run the no-op request and MarkStackAsExecuted would
                 // then swallow the freshly pushed decayed op (it never replays).
                 gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
-                if (gsEditor_->ExecuteStack(cmdList)) {
+                // An empty stack returns false from ExecuteStack; it must still
+                // be marked as executed, otherwise actionStackUpdated_ stays
+                // true forever and the editor recreates its per-action camera
+                // buffer every frame.
+                if (gsEditor_->ExecuteStack(cmdList) || dataStoreEdit_->GetEditActionStack().empty()) {
                     dataStoreEdit_->MarkStackAsExecuted();
                 }
             }
