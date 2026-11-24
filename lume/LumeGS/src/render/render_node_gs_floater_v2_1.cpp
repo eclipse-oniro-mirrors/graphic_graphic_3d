@@ -24,6 +24,9 @@
 #include <base/math/matrix_util.h>
 #include <base/util/formats.h>
 #include <core/log.h>
+#ifndef R4DBG
+#define R4DBG(...) CORE_NS::Log(CORE_NS::ILogger::LogLevel::LOG_ERROR, "", 0, __VA_ARGS__)
+#endif
 #include <core/plugin/intf_class_register.h>
 #include <3d/implementation_uids.h>
 #include <3d/render/intf_render_node_scene_util.h>
@@ -316,7 +319,7 @@ void RenderNodeGsFloaterV21::InitNode(IRenderNodeContextManager& context)
     CreatePipelineStates();
     nearestSampler_ = context.GetGpuResourceManager().GetSamplerHandle("CORE_DEFAULT_SAMPLER_NEAREST_CLAMP");
     pipelinesReady_ = PipelinesReady() && RenderHandleUtil::IsValid(nearestSampler_);
-    CORE_LOG_E("[R4DBG] Floater InitNode: pipelinesReady=%d samplerValid=%d", PipelinesReady() ? 1 : 0,
+    R4DBG("[R4DBG] Floater InitNode: pipelinesReady=%d samplerValid=%d", PipelinesReady() ? 1 : 0,
         RenderHandleUtil::IsValid(nearestSampler_) ? 1 : 0);
 
     // Create FrameParams UBO once in InitNode (same pattern as
@@ -355,7 +358,7 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
 {
     g_r4dbgPreFrames++;
     if (g_r4dbgPreFrames <= 5u || g_r4dbgPreFrames % 100u == 0u) {
-        CORE_LOG_E("[R4DBG] Floater PreFrame %u: stage=%u pending=%d cacheValid=%d splatId=%u",
+        R4DBG("[R4DBG] Floater PreFrame %u: stage=%u pending=%d cacheValid=%d splatId=%u",
             g_r4dbgPreFrames, (unsigned)stage_, hasPendingFloaterRemoval_ ? 1 : 0,
             gsHandlesCache_.IsValid() ? 1 : 0, (unsigned)gsHandlesCache_.gsSplatData.GetHandle().id);
     }

@@ -33,6 +33,9 @@
 #include <base/math/matrix_util.h>
 #include <base/math/vector.h>
 #include <core/log.h>
+#ifndef R4DBG
+#define R4DBG(...) CORE_NS::Log(CORE_NS::ILogger::LogLevel::LOG_ERROR, "", 0, __VA_ARGS__)
+#endif
 #include <core/perf/cpu_perf_scope.h>
 #include <render/datastore/intf_render_data_store_manager.h>
 #include <render/datastore/intf_render_data_store_pod.h>
@@ -712,7 +715,7 @@ bool RenderNodeGsRender::UpdateCameraUBO(GsRenderData* renderData)
     cameraViewMatrix_ = viewMatrix;
     g_r4dbgFrame++;
     if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
-        CORE_LOG_E("[R4DBG] GS cam: cameras=%u idx=%u projXX=%.3f projYY=%.3f projZZ=%.3f projZW=%.3f "
+        R4DBG("[R4DBG] GS cam: cameras=%u idx=%u projXX=%.3f projYY=%.3f projZZ=%.3f projZW=%.3f "
                    "viewZZ=%.3f viewZW=%.3f",
             (unsigned)cameras.size(), (unsigned)cameraIdx_, projMatrix.x.x, projMatrix.y.y, projMatrix.z.z,
             projMatrix.z.w, viewMatrix.z.z, viewMatrix.z.w);
@@ -1700,7 +1703,7 @@ void RenderNodeGsRender::PreExecuteFrame()
     g_r4dbgFrame++;
     if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
         const bool editUpdated = gsEditor_ && dataStoreEdit_ && dataStoreEdit_->HasActionStackBeendUpdated();
-        CORE_LOG_E("[R4DBG] frame %u: editUpdated=%d stackSize=%u editDataStore=%d",
+        R4DBG("[R4DBG] frame %u: editUpdated=%d stackSize=%u editDataStore=%d",
             g_r4dbgFrame, editUpdated ? 1 : 0,
             (unsigned)(dataStoreEdit_ ? dataStoreEdit_->GetEditActionStack().size() : 0u),
             dataStoreEdit_ ? 1 : 0);
@@ -1930,7 +1933,7 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             // carries indices valid at its own stack position.
             dataStoreEdit_->SetEditedSplatBuffer(gsHandlesCache_.gsSplatDataRender);
             if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
-                CORE_LOG_E("[R4DBG] publish: renderSplats id=%u orig id=%u diff=%d",
+                R4DBG("[R4DBG] publish: renderSplats id=%u orig id=%u diff=%d",
                     (unsigned)gsHandlesCache_.gsSplatDataRender.GetHandle().id,
                     (unsigned)dataStore_->GetGsRenderData()->gsSplatData.GetHandle().id,
                     dataStore_->GetGsRenderData()->gsSplatData.GetHandle() !=
