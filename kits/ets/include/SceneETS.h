@@ -45,7 +45,7 @@
 #include "Utils.h"
 
 namespace OHOS::Render3D {
-class SceneETS : public std::enable_shared_from_this<SceneETS>{
+class SceneETS : public std::enable_shared_from_this<SceneETS> {
 public:
     // Max count of created-and-enabled lights. Creating more lights is rejected.
     static constexpr uint32_t MAX_ENABLED_LIGHT_COUNT = 8;

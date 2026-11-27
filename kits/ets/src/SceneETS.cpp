@@ -445,7 +445,7 @@ InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
 
     if (CountEnabledLights() >= MAX_ENABLED_LIGHT_COUNT) {
         WIDGET_LOGE("Light creation rejected: enabled light count reaches the limit (%u)",
-            static_cast<unsigned>(SceneETS::MAX_ENABLED_LIGHT_COUNT));
+            static_cast<unsigned>(MAX_ENABLED_LIGHT_COUNT));
         return InvokeReturn<std::shared_ptr<LightETS>>(
             nullptr, "Light creation rejected: too many enabled lights");
     }

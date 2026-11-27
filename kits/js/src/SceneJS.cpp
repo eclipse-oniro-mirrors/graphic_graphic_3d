@@ -385,7 +385,7 @@ napi_value SceneJS::CreateNode(
         }
         ++pendingLightCreations_;
         auto trackLight = [this](SCENE_NS::INode::Ptr node) {
-            if (pendingLightCreations_>0) {
+            if (pendingLightCreations_ > 0) {
                 --pendingLightCreations_;
             }
             if (auto light = interface_pointer_cast<SCENE_NS::ILight>(node)) {
