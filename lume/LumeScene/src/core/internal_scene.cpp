@@ -1090,7 +1090,7 @@ BASE_NS::vector<ILight::Ptr> InternalScene::GetLights() const
 
     for (CORE_NS::IComponentManager::ComponentId i = 0; i != ecs_->lightComponentManager->GetComponentCount(); ++i) {
         const auto entity = ecs_->lightComponentManager->GetEntity(i);
-        if (auto l = interface_pointer_cast<ILight>( FindNode(entity, ClassId::LightNode))) {
+        if (auto l = interface_pointer_cast<ILight>(FindNode(entity, ClassId::LightNode))) {
             ret.push_back(BASE_NS::move(l));
         }
     }
