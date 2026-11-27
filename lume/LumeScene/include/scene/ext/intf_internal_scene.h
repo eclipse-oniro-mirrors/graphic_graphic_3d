@@ -19,6 +19,7 @@
 #include <scene/ext/intf_component.h>
 #include <scene/ext/intf_internal_camera.h>
 #include <scene/interface/intf_camera.h>
+#include <scene/interface/intf_light.h>
 #include <scene/interface/intf_node.h>
 #include <scene/interface/intf_render_context.h>
 #include <scene/interface/resource/resource_group_bundle.h>
@@ -179,6 +180,7 @@ public:
     virtual IComponent::Ptr CreateEcsComponent(const INode::Ptr& node, BASE_NS::string_view componentName) = 0;
 
     virtual BASE_NS::vector<ICamera::Ptr> GetCameras() const = 0;
+    virtual BASE_NS::vector<ILight::Ptr> GetLights() const = 0;
     virtual BASE_NS::vector<META_NS::IAnimation::Ptr> GetAnimations() const = 0;
     virtual META_NS::IAnimation::Ptr FindAnimation(CORE_NS::Entity ent) const = 0;
     virtual META_NS::IAnimation::Ptr FindAnimation(const CORE_NS::ResourceId&) const = 0;

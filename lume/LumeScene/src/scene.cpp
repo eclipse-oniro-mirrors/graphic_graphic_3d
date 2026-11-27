@@ -161,6 +161,11 @@ Future<BASE_NS::vector<ICamera::Ptr>> SceneObject::GetCameras() const
     return internal_->AddTaskOrRunDirectly([=] { return internal_->GetCameras(); });
 }
 
+Future<BASE_NS::vector<ILight::Ptr>> SceneObject::GetLights() const
+{
+    return internal_->AddTaskOrRunDirectly([=] { return internal_->GetLights(); });
+}
+
 Future<BASE_NS::vector<META_NS::IAnimation::Ptr>> SceneObject::GetAnimations() const
 {
     return internal_->AddTaskOrRunDirectly([=] { return internal_->GetAnimations(); });

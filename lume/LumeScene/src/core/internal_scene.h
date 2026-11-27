@@ -92,6 +92,7 @@ public:
     IComponent::Ptr CreateEcsComponent(const INode::Ptr& node, BASE_NS::string_view componentName) override;
 
     BASE_NS::vector<ICamera::Ptr> GetCameras() const override;
+    BASE_NS::vector<ILight::Ptr> GetLights() const override;
     BASE_NS::vector<META_NS::IAnimation::Ptr> GetAnimations() const override;
     META_NS::IAnimation::Ptr FindAnimation(CORE_NS::Entity ent) const override;
     META_NS::IAnimation::Ptr FindAnimation(const CORE_NS::ResourceId&) const override;

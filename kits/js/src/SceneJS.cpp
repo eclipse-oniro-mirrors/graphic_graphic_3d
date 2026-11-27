@@ -280,7 +280,6 @@ void ReleaseJsTaskQueue()
 void SceneJS::DisposeNative()
 {
     LUME_TRACE_FUNC()
-    createdLights_.clear();
     pendingLightCreations_ = 0;
 #ifdef __SCENE_ADAPTER__
     if (scene_) {
@@ -387,9 +386,6 @@ napi_value SceneJS::CreateNode(
         auto trackLight = [this](SCENE_NS::INode::Ptr node) {
             if (pendingLightCreations_ > 0) {
                 --pendingLightCreations_;
-            }
-            if (auto light = interface_pointer_cast<SCENE_NS::ILight>(node)) {
-                createdLights_.emplace_back(BASE_NS::move(light));
             }
             return node;
         };
@@ -743,24 +739,19 @@ bool SceneJS::CanEnableLight()
 
 uint32_t SceneJS::CountEnabledLights()
 {
-    // Drop stale entries (Light destroyed) first.
-    for (auto it = createdLights_.begin(); it != createdLights_.end();) {
-        if (it->expired()) {
-            it = createdLights_.erase(it);
-        } else {
-            ++it;
-        }
+    auto scene = interface_cast<SCENE_NS::IScene>(GetNativeObject());
+    if (!scene) {
+        return 0;
     }
-    // Count the ones still enabled. "enabled" lives on INode, not ILight (see LightETS::GetEnabled).
-    uint32_t enabledCount = 0;
-    for (const auto& weakLight : createdLights_) {
-        if (auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight.lock())) {
+    uint32_t count = 0;
+    for (auto&& light : scene->GetLights().GetResult()) {
+        if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
             if (node->Enabled()->GetValue()) {
-                ++enabledCount;
+                ++count;
             }
         }
     }
-    return enabledCount;
+    return count;
 }
 napi_value SceneJS::CreateLight(NapiApi::FunctionContext<NapiApi::Object, uint32_t>& ctx)
 {

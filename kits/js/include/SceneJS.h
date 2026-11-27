@@ -57,7 +57,7 @@ public:
 private:
     // Helpers
     static void FlushScenes();
-    // Counts created-and-enabled lights (drops destroyed ones). For the light count limit.
+    // Counts enabled lights in the whole scene tree (all sources). For the light count limit.
     uint32_t CountEnabledLights();
     napi_value Dispose(NapiApi::FunctionContext<>& ctx);
     void DisposeNative() override;
@@ -123,7 +123,6 @@ private:
     NapiApi::WeakObjectRef root_;
     BASE_NS::string rootPath_;
     BASE_NS::string rootName_;
-    BASE_NS::vector<SCENE_NS::ILight::WeakPtr> createdLights_;
     uint32_t pendingLightCreations_ = 0;
     NapiApi::StrongRef renderConfiguration_;
 
