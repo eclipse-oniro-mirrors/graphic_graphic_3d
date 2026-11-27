@@ -24,6 +24,7 @@
 #include "Utils.h"
 
 namespace OHOS::Render3D {
+class SceneETS;
 class LightETS : public NodeETS {
 public:
     enum LightType {
@@ -45,8 +46,8 @@ public:
         RECT = 4,
     };
 
-    LightETS(
-        const SCENE_NS::ILight::Ptr light, LightType lightType, const std::string& name, const std::string& uri = "");
+    LightETS(const SCENE_NS::ILight::Ptr light, LightType lightType, const std::string &name,
+        const std::string &uri = "", std::weak_ptr<SceneETS> scene = {});
     // construct from existed light
     LightETS(const SCENE_NS::ILight::Ptr light);
     ~LightETS() override;
@@ -86,6 +87,8 @@ public:
 private:
     SCENE_NS::ILight::WeakPtr light_{nullptr};
     std::shared_ptr<ColorProxy> colorProxy_{nullptr};
+    // Owning scene, for the enabled-light-count limit. May be empty (e.g. lights from imported scene).
+    std::weak_ptr<SceneETS> scene_;
     LightType lightType_{LightType::DIRECTIONAL};
 };
 }  // namespace OHOS::Render3D

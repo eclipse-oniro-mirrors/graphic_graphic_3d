@@ -410,6 +410,32 @@ InvokeReturn<std::shared_ptr<CameraETS>> SceneETS::CreateCamera(const std::strin
     return InvokeReturn(cameraETS);
 }
 
+bool SceneETS::CanEnableLight()
+{
+    return CountEnabledLights() < MAX_ENABLED_LIGHT_COUNT;
+}
+
+uint32_t SceneETS::CountEnabledLights()
+{
+    // Drop stale entries (Light destroyed) first.
+    for (auto it = createdLights_.begin(); it != createdLights_.end();) {
+        if (it->expired()) {
+            it = createdLights_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // Count the ones still enabled. "enabled" lives on INode, not ILight (see LightETS::GetEnabled).
+    uint32_t enabledCount = 0;
+    for (const auto& weakLight : createdLights_) {
+        if (auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight.lock())) {
+            if (node->Enabled()->GetValue()) {
+                ++enabledCount;
+            }
+        }
+    }
+    return enabledCount;
+}
 InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
     const std::string& name, const std::string& path, LightETS::LightType lightType)
 {
@@ -417,9 +443,17 @@ InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
         return InvokeReturn<std::shared_ptr<LightETS>>(nullptr, "Invalid scene");
     }
 
+    if (CountEnabledLights() >= MAX_ENABLED_LIGHT_COUNT) {
+        WIDGET_LOGE("Light creation rejected: enabled light count reaches the limit (%u)",
+            static_cast<unsigned>(SceneETS::MAX_ENABLED_LIGHT_COUNT));
+        return InvokeReturn<std::shared_ptr<LightETS>>(
+            nullptr, "Light creation rejected: too many enabled lights");
+    }
+
     if (auto nativeLight = interface_pointer_cast<SCENE_NS::ILight>(
             scene_->CreateNode(path.c_str(), SCENE_NS::ClassId::LightNode).GetResult())) {
-        return InvokeReturn(std::make_shared<LightETS>(nativeLight, lightType, name, path));
+        createdLights_.emplace_back(nativeLight);
+        return InvokeReturn(std::make_shared<LightETS>(nativeLight, lightType, name, path, shared_from_this()));
     } else {
         return InvokeReturn<std::shared_ptr<LightETS>>(nullptr, "Light creation failed");
     }
@@ -707,6 +741,7 @@ void SceneETS::Destroy()
 #endif
     environmentETS_.reset();
     scene_.reset();
+    createdLights_.clear();
     resources_.reset();
     ResetAnimations();
 }
