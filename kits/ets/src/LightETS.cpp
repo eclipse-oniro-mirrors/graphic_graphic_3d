@@ -165,12 +165,12 @@ void LightETS::SetEnabled(bool enable)
     auto light = interface_pointer_cast<SCENE_NS::INode>(light_.lock());
     if (!light) {
         CORE_LOG_E("no light object");
-        return;   
+        return;
     }
     if (enable && !light->Enabled()->GetValue()) {
         const auto scene = scene_.lock();
         if (scene && !scene->CanEnableLight()) {
-            CORE_LOG_E("Light enable rejected: enabled light count reches the limit (%u)",
+            CORE_LOG_E("Light enable rejected: enabled light count reaches the limit (%u)",
                 static_cast<unsigned>(SceneETS::MAX_ENABLED_LIGHT_COUNT));
             return;
         }
