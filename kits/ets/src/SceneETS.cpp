@@ -420,15 +420,15 @@ uint32_t SceneETS::CountEnabledLights()
     if (!scene_) {
         return 0;
     }
-    uint32_t count = 0;
+    uint32_t enabledcount = 0;
     for (auto&& light : scene_->GetLights().GetResult()) {
         if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
             if (node->Enabled()->GetValue()) {
-                ++count;
+                ++enabledcount;
             }
         }
     }
-    return count;
+    return enabledcount;
 }
 InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
     const std::string& name, const std::string& path, LightETS::LightType lightType)

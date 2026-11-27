@@ -743,15 +743,15 @@ uint32_t SceneJS::CountEnabledLights()
     if (!scene) {
         return 0;
     }
-    uint32_t count = 0;
+    uint32_t enabledcount = 0;
     for (auto&& light : scene->GetLights().GetResult()) {
         if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
             if (node->Enabled()->GetValue()) {
-                ++count;
+                ++enabledcount;
             }
         }
     }
-    return count;
+    return enabledcount;
 }
 napi_value SceneJS::CreateLight(NapiApi::FunctionContext<NapiApi::Object, uint32_t>& ctx)
 {

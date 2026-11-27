@@ -1088,10 +1088,10 @@ BASE_NS::vector<ILight::Ptr> InternalScene::GetLights() const
 {
     BASE_NS::vector<ILight::Ptr> ret;
 
-    for (size_t i = 0; i != ecs_->lightComponentManager->GetComponentCount(); ++i) {
-        if (auto n = interface_pointer_cast<ILight>(
-                FindNode(ecs_->lightComponentManager->GetEntity(i), ClassId::LightNode))) {
-            ret.push_back(n);
+    for (CORE_NS::IComponentManager::ComponentId i = 0; i != ecs_->lightComponentManager->GetComponentCount(); ++i) {
+        const auto entity = ecs_->lightComponentManager->GetEntity(i);
+        if (auto l = interface_pointer_cast<ILight>( FindNode(entity, ClassId::LightNode))) {
+            ret.push_back(BASE_NS::move(l));
         }
     }
 
