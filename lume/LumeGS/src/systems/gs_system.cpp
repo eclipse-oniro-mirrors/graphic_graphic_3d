@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -516,15 +518,58 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
         dataStoreGs_->DisableSortFlag();
 
         // add all loaded primitives
+        const Entity frontEntity = addedGsComponents_.empty() ? Entity {} : addedGsComponents_.front();
+        size_t addedForFrontEntity = 0;
         for (auto& prim : loadedPrimitives_) {
+            size_t primId = dataStoreGs_->GetGsPrimitives().size() + 1u;
             std::lock_guard<std::mutex> lock(entityTrackingMtx_);
             if (auto it = std::find(entitiesBeingLoaded_.begin(), entitiesBeingLoaded_.end(), prim.splatEntity);
                 it != entitiesBeingLoaded_.end()) {
                 entitiesBeingLoaded_.erase(it);
             }
 
+            if (prim.splatEntity == frontEntity) {
+                addedForFrontEntity++;
+            }
             dataStoreGs_->AddGsPrimitive(BASE_NS::move(prim));
         }
+
+        bool reDefineScale = true;
+        for (const auto& prim : dataStoreGs_->GetGsPrimitives()) {
+            if (!prim.isLod) {
+                reDefineScale = false;
+                break;
+            }
+        }
+        if (reDefineScale) {
+            reDefineScale = false;
+            for (const auto& prim : dataStoreGs_->GetGsPrimitives()) {
+                reDefineScale = reDefineScale || !prim.isPreDefinedScale;
+            }
+        }
+        if (reDefineScale) {
+            std::vector<std::pair<uint32_t, size_t>> primNumGs;
+            auto& prims = dataStoreGs_->GetGsPrimitives();
+            for (size_t m = 0; m < prims.size(); m++) {
+                auto& prim = prims[m];
+                primNumGs.push_back(std::make_pair(prim.numGs, m));
+            }
+            std::sort(primNumGs.begin(), primNumGs.end(),
+                [](const auto& a, const auto& b) {return a.first > b.first; });
+                
+            size_t level = 0;
+            for (const auto& pair : primNumGs) {
+                size_t id = pair.second;
+                prims[id].lodMinDepth = GetMinDepthLOD(level);
+                if (level != prims.size() - 1) {
+                    prims[id].lodMaxDepth = GetMinDepthLOD(level + 1);
+                } else {
+                    prims[id].lodMaxDepth = std::numeric_limits<float>::infinity();
+                }
+                level++;
+            }
+        }
+
         loadedPrimitives_.clear();
 
         static_cast<RenderDataStoreDefaultGS*>(dataStoreGs_.get())->FlipValidGsRenderData();
@@ -532,7 +577,22 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
         dataStoreGs_->EnableSortFlag();
 
         if (!addedGsComponents_.empty()) {
-            addedGsComponents_.erase(addedGsComponents_.begin());
+            // Multi-model containers load one sub-model per worker batch. Keep the entity
+            // queued until every sub-model of its source container has a primitive in the
+            // data store. Pop it when all sub-models are loaded, or when this batch
+            // produced no new primitive for it (load failed -> stop retrying).
+            uint32_t primsForEntity = 0;
+            uint32_t subModelTotal = 1;
+            for (const auto& p : dataStoreGs_->GetGsPrimitives()) {
+                if (p.splatEntity == frontEntity) {
+                    primsForEntity++;
+                    subModelTotal = std::max(subModelTotal, p.subModelCount);
+                }
+            }
+
+            if (addedForFrontEntity == 0 || primsForEntity >= subModelTotal) {
+                addedGsComponents_.erase(addedGsComponents_.begin());
+            }
         }
 
         GS::GsRenderData* activeRenderData = dataStoreGs_->GetGsRenderData();
@@ -685,7 +745,12 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
         dataStoreGs_->DisableSortFlag();
 
         for (const auto& entity : removedGsComponents_) {
-            RemoveGsObject(entity, loadCtx, activeRenderData);
+            for (const auto& prim: dataStoreGs_->GetGsPrimitives()) {
+                if (dataStoreGs_->GetGsPrimitiveIndex(entity) < 0) {
+                    break;
+                }
+                RemoveGsObject(entity, loadCtx, activeRenderData);
+            }
         }
 
         dataStoreGs_->EnableSortFlag();
@@ -711,7 +776,7 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
     }
 
     const auto gsAddWorker = [&](BASE_NS::vector<BASE_NS::pair<GsComponent, Entity>> handles, GS::GsLoadContext ctx,
-                                 BASE_NS::vector<GsPrimitive>* outPrimitives) {
+        BASE_NS::vector<uint32_t> subModelIndices, BASE_NS::vector<GsPrimitive>* outPrimitives) {
         if (handles.empty()) {
             bgWorkerDone_ = true;
             return;
@@ -719,7 +784,10 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
 
         bool loadCompletedSuccessfully = true;
 
-        for (auto& dfc : handles) {
+        for (size_t hIdx = 0; hIdx < handles.size(); hIdx++) {
+            auto& dfc = handles[hIdx];
+            const uint32_t subModelIndex = (hIdx < subModelIndices.size()) ? subModelIndices[hIdx] : 0u;
+            CORE_LOG_I("GsSystem: subModelIndex %u", subModelIndex);
             if (ctx.shuttingDown_->load()) {
                 loadCompletedSuccessfully = false;
                 break;
@@ -733,7 +801,8 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                 }
             }
 
-            GsPrimitive prim = LoadGsPrimitive(dfc.first, dfc.second, ctx);
+            // subModelIndex selects which sub-model of the source container is loaded.
+            GsPrimitive prim = LoadGsPrimitive(dfc.first, dfc.second, ctx, subModelIndex);
 
             if (ctx.shuttingDown_->load()) {
                 loadCompletedSuccessfully = false;
@@ -795,6 +864,8 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
     // start new loads
     if (!addedGsComponents_.empty() && bgWorkerDone_) {
         BASE_NS::vector<BASE_NS::pair<GsComponent, Entity>> workHandles;
+        // parallel to workHandles: which sub-model of the source container each handle loads
+        BASE_NS::vector<uint32_t> workSubModelIndices;
 
         bgWorkerDone_ = false;
 
@@ -833,8 +904,29 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                             addedGsComponents_.erase(addedGsComponents_.begin());
                             bgWorkerDone_ = true;
                         } else {
-                            workHandles.push_back(BASE_NS::pair(*componentHandle, entity));
-                            entitiesBeingLoaded_.push_back(entity);
+                            // Multi-model containers load one sub-model per worker batch.
+                            // The next sub-model index equals the number of primitives this
+                            // entity already has in the data store; the total comes from
+                            // subModelCount recorded by the loader on the entity's primitives.
+                            uint32_t subModelIndex = 0;
+                            uint32_t subModelTotal = 1;
+                            for (const auto& p : dataStoreGs_->GetGsPrimitives()) {
+                                if (p.splatEntity == entity) {
+                                    subModelIndex++;
+                                    subModelTotal = std::max(subModelTotal, p.subModelCount);
+                                }
+                            }
+
+                            if (subModelIndex >= subModelTotal) {
+                                // nothing left to load for this entity
+                                addedGsComponents_.erase(addedGsComponents_.begin());
+                                bgWorkerDone_ = true;
+                            } else {
+                                workHandles.push_back(BASE_NS::pair(*componentHandle, entity));
+                                workSubModelIndices.push_back(subModelIndex);
+                                CORE_LOG_I("GsSystem: workSubModelIndices push_back %u", subModelIndex);
+                                entitiesBeingLoaded_.push_back(entity);
+                            }
                         }
                     }
                 }
@@ -848,7 +940,7 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
 
         if (!workHandles.empty()) {
             loadedPrimitives_.clear();
-            bgWorker_ = std::thread(gsAddWorker, workHandles, loadCtx, &loadedPrimitives_);
+            bgWorker_ = std::thread(gsAddWorker, workHandles, loadCtx, workSubModelIndices, &loadedPrimitives_);
         } else {
             bgWorkerDone_ = true;
         }

@@ -118,7 +118,7 @@ struct GsLoadContext {
 float ComputeSplatExtent(const BASE_NS::Math::Vec3 covA, const BASE_NS::Math::Vec3 covB, const float stdDevMultiplier);
 
 GS::GsPrimitive LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRenderData* renderData, GS::GsComponent& dfc,
-    CORE_NS::Entity splatEntity, const GsLoadContext loadCtx);
+    CORE_NS::Entity splatEntity, const GsLoadContext loadCtx, const uint32_t targetLodLevel);
 
 void CreateGsRenderTargets(GS::GsRenderData* renderData, CORE_NS::Entity targetEntity, const GS::GsLoadContext loadCtx,
     const BASE_NS::Math::UVec2 resolution, const bool resolutionRecreate = false);
@@ -135,7 +135,8 @@ void SetDefaultASTC(
 void CreateGsRenderDataBuffers(GS::GsRenderData* renderData, const size_t totalNumberOfSplats,
     const size_t totalNumberIndexable, const size_t totalSplatsNeedSh, GS::GsLoadContext loadCtx);
 
-GS::GsPrimitive LoadGsPrimitive(GS::GsComponent& dfc, CORE_NS::Entity splatEntity, GS::GsLoadContext loadCtx);
+GS::GsPrimitive LoadGsPrimitive(GS::GsComponent& dfc, CORE_NS::Entity splatEntity, GS::GsLoadContext loadCtx,
+    uint32_t targetLodLevel);
 
 } // namespace GS
 

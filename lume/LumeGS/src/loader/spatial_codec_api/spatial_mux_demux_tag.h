@@ -145,7 +145,7 @@ public:
 
     // Meta Value, string
     // Value of SpatialTag::VIEW_PARAM_TYPE
-    // centred in camera with thre dof
+    // centred in camera with three dof
     static inline const std::string EGOCENTRIC_THREEDOF = "egocentricThreeDof";
 
     // Meta Key, std::vector<float>(2)
@@ -219,6 +219,32 @@ public:
 
     // Meta Key, SpatialTag::YFOV
     // e.g., [fov1, fov2, fov3, ... , fovn]
+    /* ============================================================================= */
+
+    /* ======================= GaussianSplatting LOD =============================== */
+    // The keys below are stored in the BASIC_INFO meta of each LOD level buffer
+    // (demuxer outputs one SpatialBuffer per UWA_lod.levels[] entry, in levels[] order)
+
+    // Meta Key, uint32_t
+    // used in Demuxer GetData dataDesc to select the LOD level,
+    // value is the index of UWA_lod.levels[] (0-based). If absent, defaultLevel is used.
+    static inline const std::string LEVEL = "level";
+
+    // Meta Key, uint32_t
+    // default LOD level, from UWA_lod.defaultLevel
+    static inline const std::string DEFAULT_LEVEL = "defaultLevel";
+
+    // Meta Key, float
+    // camera distance lower bound of one LOD level, from
+    // UWA_lod.levels[].criteria.cameraDistance.min
+    // -1.0 when the level has no min
+    static inline const std::string MIN = "min";
+
+    // Meta Key, float
+    // camera distance upper bound of one LOD level, from
+    // UWA_lod.levels[].criteria.cameraDistance.max
+    // -1.0 when the level has no max
+    static inline const std::string MAX = "max";
     /* ============================================================================= */
 };
 }
