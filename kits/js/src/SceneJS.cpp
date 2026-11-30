@@ -280,6 +280,7 @@ void ReleaseJsTaskQueue()
 void SceneJS::DisposeNative()
 {
     LUME_TRACE_FUNC()
+    pendingLightCreations_ = 0;
 #ifdef __SCENE_ADAPTER__
     if (scene_) {
         scene_->Deinit();
@@ -375,7 +376,24 @@ napi_value SceneJS::CreateNode(
 
     const auto nodePath = ExtractNodePath(sceneNodeParameters);
     const auto jsQ = META_NS::GetTaskQueueRegistry().GetTaskQueue(JS_THREAD_DEP);
-    scene->CreateNode(nodePath, classId).Then(BASE_NS::move(convertToJs), jsQ);
+    if (classId == SCENE_NS::ClassId::LightNode) {
+        if (CountEnabledLights() + pendingLightCreations_ >= MAX_ENABLED_LIGHT_COUNT) {
+            WIDGET_LOGE("Light creation rejected: enabled light count reaches the limit (%u)",
+                static_cast<unsigned>(MAX_ENABLED_LIGHT_COUNT));
+            return promise.Reject("Light creation rejected: too many enabled lights");
+        }
+        ++pendingLightCreations_;
+        auto trackLight = [this](SCENE_NS::INode::Ptr node) {
+            if (pendingLightCreations_ > 0) {
+                --pendingLightCreations_;
+            }
+            return node;
+        };
+        scene->CreateNode(nodePath, classId).Then(BASE_NS::move(trackLight), jsQ).Then(
+            BASE_NS::move(convertToJs), jsQ);
+    } else {
+        scene->CreateNode(nodePath, classId).Then(BASE_NS::move(convertToJs), jsQ);
+    }
     return promise;
 }
 
@@ -714,6 +732,27 @@ void SceneJS::ApplyCameraParameters(NapiApi::Object& params, NapiApi::Object& ca
     }
 }
 
+bool SceneJS::CanEnableLight()
+{
+    return CountEnabledLights() + pendingLightCreations_ < MAX_ENABLED_LIGHT_COUNT;
+}
+
+uint32_t SceneJS::CountEnabledLights()
+{
+    auto scene = interface_cast<SCENE_NS::IScene>(GetNativeObject());
+    if (!scene) {
+        return 0;
+    }
+    uint32_t enabledcount = 0;
+    for (auto&& light : scene->GetLights().GetResult()) {
+        if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
+            if (node->Enabled()->GetValue()) {
+                ++enabledcount;
+            }
+        }
+    }
+    return enabledcount;
+}
 napi_value SceneJS::CreateLight(NapiApi::FunctionContext<NapiApi::Object, uint32_t>& ctx)
 {
     LUME_TRACE_FUNC()

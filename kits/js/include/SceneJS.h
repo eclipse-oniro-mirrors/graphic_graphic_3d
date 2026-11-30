@@ -18,6 +18,7 @@
 #include <meta/api/threading/mutex.h>
 #include <meta/interface/animation/intf_animation.h>
 #include <meta/interface/intf_object.h>
+#include <scene/interface/intf_light.h>
 #include <scene/interface/intf_mesh.h>
 #include <scene/interface/intf_scene.h>
 #include <scene/interface/intf_scene_manager.h>
@@ -35,6 +36,7 @@
 class SCENE_ADDON_PUBLIC SceneJS final : public BaseObject {
 public:
     static constexpr uint32_t ID = 4;
+    static constexpr uint32_t MAX_ENABLED_LIGHT_COUNT = 8;
     static void Init(napi_env env, napi_value exports);
     static void RegisterEnums(NapiApi::Object exports);
 
@@ -51,9 +53,12 @@ public:
     void StrongDisposeHook(uintptr_t token, NapiApi::Object);
     void ReleaseStrongDispose(uintptr_t token);
 
+    bool CanEnableLight();
 private:
     // Helpers
     static void FlushScenes();
+    // Counts enabled lights in the whole scene tree (all sources). For the light count limit.
+    uint32_t CountEnabledLights();
     napi_value Dispose(NapiApi::FunctionContext<>& ctx);
     void DisposeNative() override;
     void Finalize(napi_env env) override;
@@ -118,6 +123,7 @@ private:
     NapiApi::WeakObjectRef root_;
     BASE_NS::string rootPath_;
     BASE_NS::string rootName_;
+    uint32_t pendingLightCreations_ = 0;
     NapiApi::StrongRef renderConfiguration_;
 
 public:

@@ -45,8 +45,11 @@
 #include "Utils.h"
 
 namespace OHOS::Render3D {
-class SceneETS {
+class SceneETS : public std::enable_shared_from_this<SceneETS> {
 public:
+    // Max count of created-and-enabled lights. Creating more lights is rejected.
+    static constexpr uint32_t MAX_ENABLED_LIGHT_COUNT = 8;
+
     struct RenderParameters {
         bool valid_ = false;
         bool alwaysRender_ = true;
@@ -74,6 +77,7 @@ public:
     InvokeReturn<std::shared_ptr<EnvironmentETS>> CreateEnvironment(const std::string& name, const std::string& uri);
     InvokeReturn<std::shared_ptr<LightETS>> CreateLight(
         const std::string& name, const std::string& path, LightETS::LightType lightType);
+    bool CanEnableLight();
     InvokeReturn<std::shared_ptr<MaterialETS>> CreateMaterial(
         const std::string& name, const std::string& uri, const MaterialETS::MaterialType& materialType);
     InvokeReturn<std::shared_ptr<EffectETS>> CreateEffect(BASE_NS::string_view effectId);
@@ -116,6 +120,8 @@ private:
     // Based on the file extension, supply the scene manager a file resource manager to handle loading.
     static SCENE_NS::ISceneManager::Ptr CreateSceneManager(BASE_NS::string_view uri);
     static BASE_NS::string_view ExtractPathToProject(BASE_NS::string_view uri);
+
+    uint32_t CountEnabledLights();
 
 private:
     void ResetAnimations();

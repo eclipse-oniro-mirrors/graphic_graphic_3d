@@ -160,9 +160,18 @@ void BaseLight::SetEnabled(NapiApi::FunctionContext<bool>& ctx)
     }
     bool enabled = ctx.Arg<0>();
     auto node = ctx.This().GetNative<SCENE_NS::INode>();
-    if (node) {
-        node->Enabled()->SetValue(enabled);
+    if (!node) {
+        return;
     }
+    if (enabled && !node->Enabled()->GetValue()) {
+        const auto sceneJs = scene_.GetJsWrapper<SceneJS>();
+        if (sceneJs && !sceneJs->CanEnableLight()) {
+            LOG_E("Light enable rejected: enabled light count reaches the limit (%u)",
+                static_cast<unsigned>(SceneJS::MAX_ENABLED_LIGHT_COUNT));
+            return;
+        }
+    }
+    node->Enabled()->SetValue(enabled);
 }
 
 napi_value BaseLight::GetColor(NapiApi::FunctionContext<>& ctx)

@@ -19,6 +19,7 @@
 #include <scene/base/types.h>
 #include <scene/ext/intf_component.h>
 #include <scene/interface/intf_camera.h>
+#include <scene/interface/intf_light.h>
 #include <scene/interface/intf_node.h>
 #include <scene/interface/intf_render_configuration.h>
 #include <scene/interface/resource/resource_group_bundle.h>
@@ -172,6 +173,7 @@ public:
     }
 
     virtual Future<BASE_NS::vector<ICamera::Ptr>> GetCameras() const = 0;
+    virtual Future<BASE_NS::vector<ILight::Ptr>> GetLights() const = 0;
     virtual Future<BASE_NS::vector<META_NS::IAnimation::Ptr>> GetAnimations() const = 0;
 
     virtual BASE_NS::shared_ptr<IInternalScene> GetInternalScene() const = 0;

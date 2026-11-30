@@ -15,11 +15,13 @@
 
 #include "LightETS.h"
 
+#include "SceneETS.h"
+
 namespace OHOS::Render3D {
-LightETS::LightETS(
-    const SCENE_NS::ILight::Ptr light, LightType lightType, const std::string &name, const std::string &uri)
+LightETS::LightETS(const SCENE_NS::ILight::Ptr light, LightType lightType, const std::string &name,
+    const std::string &uri, std::weak_ptr<SceneETS> scene)
     : NodeETS(NodeETS::NodeType::LIGHT, interface_pointer_cast<SCENE_NS::INode>(light)), light_(light),
-      lightType_(lightType)
+      scene_(std::move(scene)), lightType_(lightType)
 {
     SetName(name);
     SetUri(uri);
@@ -160,11 +162,20 @@ bool LightETS::GetEnabled()
 
 void LightETS::SetEnabled(bool enable)
 {
-    if (auto light = interface_pointer_cast<SCENE_NS::INode>(light_.lock())) {
-        light->Enabled()->SetValue(enable);
-    } else {
+    auto light = interface_pointer_cast<SCENE_NS::INode>(light_.lock());
+    if (!light) {
         CORE_LOG_E("no light object");
+        return;
     }
+    if (enable && !light->Enabled()->GetValue()) {
+        const auto scene = scene_.lock();
+        if (scene && !scene->CanEnableLight()) {
+            CORE_LOG_E("Light enable rejected: enabled light count reaches the limit (%u)",
+                static_cast<unsigned>(SceneETS::MAX_ENABLED_LIGHT_COUNT));
+            return;
+        }
+    }
+    light->Enabled()->SetValue(enable);
 }
 
 float LightETS::GetInnerAngle()

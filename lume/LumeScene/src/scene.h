@@ -74,6 +74,7 @@ public:
     bool AttachEngineProperty(const META_NS::IProperty::Ptr& p, BASE_NS::string_view path) override;
 
     Future<BASE_NS::vector<ICamera::Ptr>> GetCameras() const override;
+    Future<BASE_NS::vector<ILight::Ptr>> GetLights() const override;
     Future<BASE_NS::vector<META_NS::IAnimation::Ptr>> GetAnimations() const override;
 
     Future<INode::Ptr> GetRootNode() const override;
