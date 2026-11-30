@@ -292,7 +292,8 @@ inline void GetDescriptorCountsFromLayout(const RENDER_NS::PipelineLayout& pl, c
     descriptorCounts.counts.reserve(descriptorCounts.counts.size() + bindings.size());
     for (const auto& bindingRef : bindings) {
         descriptorCounts.counts.emplace_back(
-            RENDER_NS::DescriptorCounts::TypedCount { bindingRef.descriptorType, bindingRef.descriptorCount * setCount });
+            RENDER_NS::DescriptorCounts::TypedCount {
+                bindingRef.descriptorType, bindingRef.descriptorCount * setCount });
     }
 }
 
