@@ -10,29 +10,23 @@
 #define LUME_GS_EDIT_LAYOUT 0
 #include "common/gs_edit_common.h"
 
-// SelectByIndex, apply pass: marks the live splats whose ABSOLUTE
-// (immutable-buffer) index is set in the private bitmap that the build pass
-// filled from the action's index list (gsedit_select_index_build.comp).
-//
-// The action's indices are absolute because a compaction assigns output slots
-// with GPU atomics: the slot a splat sits in is not stable across replays. The
-// pass therefore looks each slot's absolute index up in the original-index
-// buffer instead of using the slot number as the index.
-//
-// Shared generic layout. The pass reads no splat data, so binding 0 (the
-// immutable splat data there) carries the private bitmap instead; bindings 1
-// and 2 are not used.
-//
-//   binding 0 - private bitmap, [absolute index] = 1 if listed
-//   binding 3 - selection mask (slot based), [0] = selected count
-//   binding 4 - indirect dispatch counter (prevCounter = live splats)
-//   binding 5 - original-index buffer, two halves: for the compaction count
-//               uPc.data[0] the mapping of the current buffer is in half
-//               (count - 1) % 2, uPc.data[1] entries each
-
-layout(set = 0, binding = 0, std430) readonly restrict buffer selectByIndexMaskBuffer
+/*
+layout(set = 0, binding = 0, std430) readonly restrict buffer inGSData
 {
-    uint selectByIndexMask[];
+    // read-only input GS data
+    GsSplatData gsData[];
+};
+
+layout(set = 0, binding = 1, std430) restrict buffer editGsData0Buffer
+{
+    // read-write GS data used during editin, ping-pong
+    GsSplatData editGsData0[];
+};
+
+layout(set = 0, binding = 2, std430) restrict buffer editGsData1Buffer
+{
+    // read-write GS data used during editin, ping-pong
+    GsSplatData editGsData1[];
 };
 
 layout(set = 0, binding = 3, std430) restrict buffer selectionIndexBuffer
@@ -47,12 +41,11 @@ layout(set = 0, binding = 4, std430) restrict buffer indirectDispatchCounterBuff
     IndirectEditDispatchCounterBuffer indirectCounter;
 };
 
-layout(set = 0, binding = 5, std430) readonly restrict buffer gsOriginalIndexBuffer
+layout(set = 0, binding = 5, std430) readonly restrict buffer actionDataStructBuffer
 {
-    uint gsOriginalIndices[];
+    ActionCameraDataStruct actionDataStruct[];
 };
 
-// Layout-required bindings, unused by this shader.
 layout(set = 0, binding = 6, std140) readonly uniform uCameraMatrices
 {
     // camera data
@@ -65,6 +58,25 @@ layout(set = 0, binding = 7, std140) readonly uniform uGSDynamicDataBuffer
     GsDynamicDataStruct gsDynamicDatas[GS_MAX_NUM_GS_OBJECTS];
 };
 
+*/
+
+layout(set = 0, binding = 0, std430) restrict buffer selectionIndexBuffer
+{
+    // mask for selecting splats, write in selection shaders, read everywhere else
+    uint selectionMask[];
+};
+
+layout(set = 0, binding = 1, std430) restrict buffer indirectDispatchCounterBuffer
+{
+    // counter and indirect args to keep track of splat counts during editing
+    IndirectEditDispatchCounterBuffer indirectCounter;
+};
+
+layout(set = 0, binding = 2, std430) readonly restrict buffer actionDataStructBuffer
+{
+    uint selectIndex[];
+};
+
 layout(push_constant, std430) uniform uEditPushConstant {
     GsEditPushConstantData uPc;
 };
@@ -73,22 +85,16 @@ layout(local_size_x = GS_EDIT_WORKGROUP_SIZE, local_size_y = 1, local_size_z = 1
 void main()
 {
     const uint globalId = gl_GlobalInvocationID.x;
+    const uint length = selectIndex[0];
 
-    if (globalId >= indirectCounter.prevCounter) {
-        return;
-    }
-
-    // absolute index of the splat currently sitting in slot globalId;
-    // without an earlier compaction the slots still are in original order
-    const uint originalIndex = (uPc.data[0] == 0u)
-        ? globalId
-        : gsOriginalIndices[uPc.data[1] * ((uPc.data[0] - 1u) % 2u) + globalId];
-
-    if (selectByIndexMask[originalIndex] == 1u) {
-        // re-computed gssplat data
-        if (selectionMask[globalId + 1u] == 0u) {
-            selectionMask[globalId + 1u] = 1u;
-            atomicAdd(selectionMask[0], 1u);
+    if (globalId < length) {
+        uint index = selectIndex[globalId + 1u];
+        if (index < indirectCounter.counter) {
+            // re-computed gssplat data
+            if (selectionMask[index + 1] == 0) {
+                selectionMask[index + 1] = 1;
+                atomicAdd(selectionMask[0], 1u); 
+            }
         }
     }
 }
