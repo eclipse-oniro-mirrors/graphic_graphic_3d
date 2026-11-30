@@ -427,6 +427,13 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
                 errorState_ = true;
             }
         }
+        if (stage_ == Stage::SORT_CAMERA) {
+            // By now the replay triggered by this run's own request has run (it
+            // happens in the frame detection starts). Any later replay that
+            // compacts happens while detection is running and invalidates the
+            // slot -> absolute index mapping.
+            runReplayGeneration_ = gsEditStore_ ? gsEditStore_->GetEditReplayGeneration() : 0u;
+        }
         if (stage_ == Stage::COMPACT) {
             // Final counters of the last peel (no further PEEL frame follows).
             ObserveStopReason();
@@ -474,6 +481,10 @@ void RenderNodeGsFloaterV21::PreExecuteFrame()
     if (!ResolvePendingFloaterRemoval()) {
         return;
     }
+    // Whether the buffer cached above is in original slot order or was
+    // reordered by a compaction; the detections are translated accordingly
+    // when the run finishes (ResolveOriginalIndices).
+    runHasSlotMapping_ = IsValid(gsEditStore_->GetEditedSplatOrigIdBuffer());
 
     // Extract camera intrinsics and viewport. Prefer CameraIntrinsics from the
     // FloaterRemoval action (already set in ResolvePendingFloaterRemoval);
@@ -536,10 +547,11 @@ void RenderNodeGsFloaterV21::CacheReadOnlyHandles()
     gsHandlesCache_.gsHarmonicsDataRef = renderData->gsHarmonicsDataRef;
     gsHandlesCache_.gsIndicesRef = renderData->gsIndicesRef;
     gsHandlesCache_.sampler = renderData->sampler;
-    // Per-run index spaces: detection must render the CURRENT edited splat
-    // buffer (published by RenderNodeGsRender every frame), so each decayed
-    // FloaterRemovalRemove op carries indices valid at its own stack position
-    // under deterministic stack replay. Fall back to the immutable buffer
+    // Detection renders the CURRENT edited splat buffer (published by
+    // RenderNodeGsRender every frame), so it sees what is on screen: splats
+    // removed by earlier edits neither occlude nor get proposed again. The
+    // resulting slot numbers are translated to absolute indices when the run
+    // finishes (ResolveOriginalIndices). Falls back to the immutable buffer
     // when the editor has not published one (editor disabled).
     if (gsEditStore_) {
         RenderHandleReference edited = gsEditStore_->GetEditedSplatBuffer();
@@ -573,6 +585,7 @@ bool RenderNodeGsFloaterV21::ResolvePendingFloaterRemoval()
     }
     auto options = static_pointer_cast<GS_EDIT_PARAMS::FloaterRemovalOptions>(top.params);
     hasPendingFloaterRemoval_ = true;
+    runTaskId_ = options->taskId;
 
     // Write the task ID so the JS layer can correlate progress with its task.
     gsEditStore_->SetFloaterRemovalTaskId(options->taskId);
@@ -1365,25 +1378,83 @@ void RenderNodeGsFloaterV21::PopPendingFloaterRemovalRequest()
     }
 }
 
-bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
+bool RenderNodeGsFloaterV21::IsOwnRequestOnStackTop() const
 {
-    if (!gsEditStore_ || !context_) {
+    if (!gsEditStore_) {
         return false;
     }
-    // The user request must still be on top. If undo removed it mid-run,
-    // leave the stack exactly as the user made it.
     const auto& stack = gsEditStore_->GetEditActionStack();
     if (stack.empty() || stack.back().type != GsEditActionType::FloaterRemoval || !stack.back().params ||
         !stack.back().params->IsFloaterRemovalOptions()) {
         return false;
     }
+    // Another request may have been queued on top of ours while detection ran.
+    const auto options = static_pointer_cast<GS_EDIT_PARAMS::FloaterRemovalOptions>(stack.back().params);
+    return options && options->taskId == runTaskId_;
+}
+
+bool RenderNodeGsFloaterV21::ResolveOriginalIndices(BASE_NS::vector<uint32_t>& slots) const
+{
+    const RenderHandleReference origIds = gsEditStore_->GetEditedSplatOrigIdBuffer();
+    if (!IsValid(origIds)) {
+        // Nothing has compacted the rendered buffer: its slots are absolute
+        // indices. If a mapping existed when the run started, the published
+        // state has changed underneath it and the slots mean nothing.
+        return !runHasSlotMapping_;
+    }
+    if (!runHasSlotMapping_) {
+        // the run rendered a buffer in original slot order
+        return false;
+    }
+    // The mapping was written by the replay detection started from, several
+    // frames ago, and no compacting replay has happened since (the generation
+    // is checked by the caller), so the GPU writes have landed.
+    auto& gpu = context_->GetGpuResourceManager();
+    void* const mapped = gpu.MapBufferMemory(origIds.GetHandle());
+    if (!mapped) {
+        return false;
+    }
+    const uint32_t* const indices =
+        static_cast<const uint32_t*>(mapped) + gsEditStore_->GetEditedSplatOrigIdOffset();
+    bool valid = true;
+    for (uint32_t& slot : slots) {
+        if (slot >= gaussianCount_) {
+            valid = false;
+            break;
+        }
+        slot = indices[slot];
+    }
+    gpu.UnmapBuffer(origIds.GetHandle());
+    return valid;
+}
+
+bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
+{
+    if (!gsEditStore_ || !context_) {
+        return false;
+    }
+    // The request this run was started for must still be on top. If undo
+    // removed it mid-run, leave the stack exactly as the user made it.
+    if (!IsOwnRequestOnStackTop()) {
+        return false;
+    }
+    // A replay that compacted while detection was running may have reordered
+    // the splat slots: what was rendered no longer matches the slot ->
+    // absolute index mapping, so the detections cannot be applied. Discard
+    // the run instead of removing the wrong splats.
+    if (gsEditStore_->GetEditReplayGeneration() != runReplayGeneration_) {
+        CORE_LOG_W("RenderNodeGsFloaterV21: edit stack was replayed during floater detection, run discarded");
+        (void)gsEditStore_->PopGsEditAction();
+        return false;
+    }
+    const auto& stack = gsEditStore_->GetEditActionStack();
     const Math::Mat4X4 cameraView = stack.back().cameraViewMatrix;
     const Math::Mat4X4 cameraProj = stack.back().cameraViewProjMatrix;
     (void)gsEditStore_->PopGsEditAction(); // user request
 
     // Read the freshly detected floater indices written by the COMPACT pass
-    // (the count was polled by the DONE frames). Indices are in the space of
-    // the splat buffer detection rendered -- the edited buffer published by
+    // (the count was polled by the DONE frames). They are SLOT numbers in the
+    // splat buffer detection rendered -- the edited buffer published by
     // RenderNodeGsRender, see CacheReadOnlyHandles.
     BASE_NS::vector<uint32_t> fresh;
     if (compactCount > 0u) {
@@ -1399,15 +1470,17 @@ bool RenderNodeGsFloaterV21::FinishFloaterRemovalRun(uint32_t compactCount)
         } else {
             return false;
         }
+        // Turn the slots into absolute indices. The slot order of an edited
+        // buffer is not stable across replays, absolute indices are.
+        if (!ResolveOriginalIndices(fresh)) {
+            return false;
+        }
     }
 
     // Per-run semantics: each run pushes its own decayed FloaterRemovalRemove
-    // op (no union merge, no completion marker). The fresh indices live in the
-    // space of the splat buffer detection rendered -- the edited buffer
-    // published by RenderNodeGsRender (see CacheReadOnlyHandles). Under
-    // deterministic stack replay that is exactly the state at this op's stack
-    // position, so the indices stay valid for the op's lifetime; undo is a
-    // plain pop_last of the newest op.
+    // op (no union merge, no completion marker) holding the ABSOLUTE indices
+    // detected by this run. They stay valid for the op's whole lifetime, so
+    // undo is a plain pop_last of the newest op.
     if (fresh.empty()) {
         return true;
     }

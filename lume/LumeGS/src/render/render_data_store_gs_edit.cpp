@@ -283,6 +283,33 @@ RENDER_NS::RenderHandleReference RenderDataStoreGsEdit::GetEditedSplatBuffer() c
     return editedSplatBuffer_;
 }
 
+void RenderDataStoreGsEdit::SetEditedSplatOrigIds(
+    const RENDER_NS::RenderHandleReference& buffer, uint32_t elementOffset)
+{
+    editedSplatOrigIdBuffer_ = buffer;
+    editedSplatOrigIdOffset_ = elementOffset;
+}
+
+RENDER_NS::RenderHandleReference RenderDataStoreGsEdit::GetEditedSplatOrigIdBuffer() const
+{
+    return editedSplatOrigIdBuffer_;
+}
+
+uint32_t RenderDataStoreGsEdit::GetEditedSplatOrigIdOffset() const
+{
+    return editedSplatOrigIdOffset_;
+}
+
+void RenderDataStoreGsEdit::SetEditReplayGeneration(uint32_t generation)
+{
+    editReplayGeneration_ = generation;
+}
+
+uint32_t RenderDataStoreGsEdit::GetEditReplayGeneration() const
+{
+    return editReplayGeneration_;
+}
+
 void RenderDataStoreGsEdit::UpdateExportModelStatus()
 {
     isExportModelDone_ = !exportModelFlag_;

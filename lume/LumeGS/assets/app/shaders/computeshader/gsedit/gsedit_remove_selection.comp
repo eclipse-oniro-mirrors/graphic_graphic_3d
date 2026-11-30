@@ -7,10 +7,12 @@
 #include "common/gs_struct_common.h"
 #include "common/gs_common.h"
 
-#define LUME_GS_EDIT_LAYOUT 1
+// The bindings are declared below instead of through gs_edit_common.h:
+// binding 5 carries the original-index buffer instead of the per-action
+// camera data, which this shader does not use.
+#define LUME_GS_EDIT_LAYOUT 0
 #include "common/gs_edit_common.h"
 
-/*
 layout(set = 0, binding = 0, std430) readonly restrict buffer inGSData
 {
     // read-only input GS data
@@ -41,11 +43,17 @@ layout(set = 0, binding = 4, std430) restrict buffer indirectDispatchCounterBuff
     IndirectEditDispatchCounterBuffer indirectCounter;
 };
 
-layout(set = 0, binding = 5, std430) readonly restrict buffer actionDataStructBuffer
+// Absolute (immutable-buffer) index of every splat slot. Compaction writes
+// survivors to slots handed out by an atomic, so the slot order differs
+// between replays; the absolute index is carried along with each splat.
+// Two halves: the compaction with index uPc.data[0] reads half
+// (index - 1) % 2 and writes half index % 2, uPc.data[1] entries each.
+layout(set = 0, binding = 5, std430) restrict buffer gsOriginalIndexBuffer
 {
-    ActionCameraDataStruct actionDataStruct[];
+    uint gsOriginalIndices[];
 };
 
+// Layout-required bindings, unused by this shader.
 layout(set = 0, binding = 6, std140) readonly uniform uCameraMatrices
 {
     // camera data
@@ -57,8 +65,6 @@ layout(set = 0, binding = 7, std140) readonly uniform uGSDynamicDataBuffer
     // per-GS model data, like model matrices
     GsDynamicDataStruct gsDynamicDatas[GS_MAX_NUM_GS_OBJECTS];
 };
-
-*/
 
 layout(push_constant, std430) uniform uEditPushConstant {
     GsEditPushConstantData uPc;
@@ -83,7 +89,17 @@ GsSplatData GetSplatData(const uint readIndex)
     }
 }
 
-void WriteDataOut(const GsSplatData splatData)
+// Absolute index of the splat currently sitting in slot readIndex. Without an
+// earlier compaction the slots still are in original order.
+uint GetOriginalIndex(const uint readIndex)
+{
+    if (uPc.data[0] == 0u) {
+        return readIndex;
+    }
+    return gsOriginalIndices[uPc.data[1] * ((uPc.data[0] - 1u) % 2u) + readIndex];
+}
+
+void WriteDataOut(const GsSplatData splatData, const uint originalIndex)
 {
     // increment count for next pass
     const uint splatWriteIdx = atomicAdd(indirectCounter.counter, 1u);
@@ -95,6 +111,9 @@ void WriteDataOut(const GsSplatData splatData)
     } else {
         editGsData0[splatWriteIdx] = splatData;
     }
+
+    // the survivor keeps its absolute index wherever the compaction puts it
+    gsOriginalIndices[uPc.data[1] * (uPc.data[0] % 2u) + splatWriteIdx] = originalIndex;
 }
 
 bool IsSplatSelected(const uint readIndex)
@@ -112,6 +131,7 @@ void main()
     }
 
     GsSplatData readSplatData = GetSplatData(globalId);
+    const uint originalIndex = GetOriginalIndex(globalId);
 
     const bool isSelected = IsSplatSelected(globalId);
     selectionMask[globalId + 1] = 0u;
@@ -120,6 +140,6 @@ void main()
     }
 
     if (!isSelected) {
-        WriteDataOut(readSplatData);
+        WriteDataOut(readSplatData, originalIndex);
     }
 }

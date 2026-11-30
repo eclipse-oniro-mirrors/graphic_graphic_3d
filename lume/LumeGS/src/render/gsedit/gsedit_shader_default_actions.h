@@ -30,9 +30,22 @@ protected:
     void PrepareCustomPushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) override;
 };
 
+// executor for remove selected: a compaction, so it also carries each
+// survivor's absolute splat index (see gsedit_remove_selection.comp)
 class RemoveSelectedExecutor : public ShaderActionExecutor {
 public:
     explicit RemoveSelectedExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
+
+    bool ReordersSplats() const override
+    {
+        return true;
+    }
+
+protected:
+    // binding 5 is the original-index buffer here (the per-action camera data
+    // is not used by the compaction)
+    void PrepareCustomBindings(RENDER_NS::IDescriptorSetBinder& set0Binder, const GsEditAction& action,
+        GsEditPushConstantData& pcData, const ActionExecutionContext& context) override;
 };
 
 class InvertSelectionExecutor : public ShaderActionExecutor {
@@ -133,6 +146,9 @@ public:
 // update-indirect shader is reused, so none of their selection semantics can
 // leak in: the shared selection buffer is neither read nor written and the
 // private mask is fully cleared by the prep pass before every build.
+// The list holds ABSOLUTE (immutable-buffer) indices: the compaction looks up
+// each slot's absolute index in the original-index buffer, so the op removes
+// the same splats no matter how earlier compactions ordered the slots.
 class FloaterRemovalRemoveExecutor : public IActionExecutor {
 public:
     explicit FloaterRemovalRemoveExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
@@ -165,6 +181,10 @@ public:
     {
         return false;
     }
+    bool ReordersSplats() const override
+    {
+        return true;
+    }
 
     void PreparePushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) override;
 
@@ -191,7 +211,8 @@ private:
     Pass prepPass_;
     // mask build: binding 0 = private mask, binding 1 = frozen index list.
     Pass buildPass_;
-    // compaction: generic 8-binding layout, binding 3 = private mask.
+    // compaction: generic 8-binding layout, binding 3 = private mask,
+    // binding 5 = original-index buffer.
     Pass compactPass_;
 
     RENDER_NS::RenderHandleReference removeMaskBuffer_;

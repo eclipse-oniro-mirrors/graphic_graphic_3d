@@ -607,6 +607,10 @@ private:
     BASE_NS::unique_ptr<IXEngineGsBackend> xegBackend_;
 
     BASE_NS::unique_ptr<GsEditor> gsEditor_;
+    // Bumped whenever an edit stack replay compacted the splat buffer: a
+    // compaction may reorder the slots, so slot-based results cached across
+    // frames (e.g. floater detections) compare against it.
+    uint32_t editReplayGeneration_ { 0u };
     uint32_t ringIndex_ {};
     bool firstLoad = true;
 

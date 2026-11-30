@@ -46,10 +46,19 @@ struct ActionExecutionContext {
     RENDER_NS::RenderHandleReference cameraUniformBuffer;
     RENDER_NS::RenderHandleReference gsDynamicDataBuffer;
 
+    // Absolute (immutable-buffer) index of every splat slot, two halves: the
+    // compaction with compactionIdx k reads half (k - 1) % 2 and writes half
+    // k % 2. Capacity is the number of uint32 per half.
+    RENDER_NS::RenderHandleReference gsOrigIdBuffer;
+    uint32_t gsOrigIdBufferCapacity{0};
+
     GsRenderData* renderData{nullptr};
 
     uint32_t actionIndex{0};
     uint32_t modifyingPassIdx{0};
+    // Index of this action among the splat-reordering (compaction) actions of
+    // the current replay.
+    uint32_t compactionIdx{0};
     bool bufferPingPong{true};  // if true, read from gsEditSplatData0, write to gsEditSplatData1
 };
 
@@ -83,6 +92,13 @@ public:
     virtual bool NeedsIndirectDispatchSetup() const
     {
         return true;
+    }
+
+    // returns true if the action may move splats to other slots (compaction).
+    // GsEditor counts these so the absolute splat indices survive a replay.
+    virtual bool ReordersSplats() const
+    {
+        return false;
     }
 
     // per-action push constant data

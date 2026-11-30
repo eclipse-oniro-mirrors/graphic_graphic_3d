@@ -192,6 +192,7 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
     if (editActionStack_.empty()) {
         perActionDataBufferUpdated_ = true;
         numModifyingPasses_ = 0;
+        compactionCount_ = 0u;
         if (g_r4dbgExec <= 10u || g_r4dbgExec % 100u == 0u) {
             R4DBG("[R4DBG] ExecuteStack #%u empty early-ret", g_r4dbgExec);
         }
@@ -208,13 +209,18 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
 
     GsRenderData* renderData = dataStoreGs_->GetGsRenderData();
 
-    if (!gsEditSplatData0) {
+    if (!gsEditSplatData0 || !gsOrigIdBuffer) {
         R4DBG("[R4DBG] ExecuteStack: edit buffers missing, created, retry next frame");
         CreateBuffers(cmdList, renderData);
         return false;
     }
 
+    // Returning above for missing edit buffers leaves the previously
+    // published edited buffer untouched, so its slot mapping
+    // (compactionCount_) is kept as well.
     numModifyingPasses_ = 0;
+    // splat-reordering actions executed by this replay
+    compactionCount_ = 0u;
 
     ClearSelection(cmdList);
 
@@ -244,6 +250,7 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
             renderData,
             static_cast<uint32_t>(actionIdx),
             numModifyingPasses_,
+            compactionCount_,
             isSelectionAction);
 
         // Barrier between actions so next action sees counter/buffer writes
@@ -255,6 +262,9 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
         if (modifiesBuffer) {
             stackBufferPingPong_ = !stackBufferPingPong_;
             numModifyingPasses_++;
+        }
+        if (executor->ReordersSplats()) {
+            compactionCount_++;
         }
     }
 
@@ -367,6 +377,23 @@ void GsEditor::CreateBuffers(RENDER_NS::IRenderCommandList& cmdList, GS::GsRende
         return;
     }
 
+    // original-index buffer, two halves (see gsOrigIdBuffer). Host-visible:
+    // the floater detection reads it back to translate detected slots into
+    // absolute indices. Not initialized: every compaction rewrites the half
+    // it owns before anything reads it.
+    {
+        GpuBufferDesc origIdDesc;
+        origIdDesc.byteSize = (numSplats * 2u) * sizeof(uint32_t);
+        origIdDesc.engineCreationFlags =
+            EngineBufferCreationFlagBits::CORE_ENGINE_BUFFER_CREATION_DYNAMIC_BARRIERS;
+        // same memory type as the edited splat buffers (host-visible, see above)
+        origIdDesc.memoryPropertyFlags = splatBufferDesc.memoryPropertyFlags;
+        origIdDesc.usageFlags = BufferUsageFlagBits::CORE_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+
+        gsOrigIdBuffer = CreateGpuBuffer(origIdDesc, "GsEditOriginalIndexBuffer");
+        gsOrigIdBufferCapacity_ = numSplats;
+    }
+
     // selection buffer
     {
         GpuBufferDesc selectBufferDesc;
@@ -470,7 +497,7 @@ void GsEditor::ClearSelection(RENDER_NS::IRenderCommandList& cmdList)
 
 void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExecutor* executor,
     const GsEditAction& action, GsRenderData* renderData, const uint32_t actionIndex, const uint32_t modifyingPassIdx,
-    const bool isSelectionAction)
+    const uint32_t compactionIdx, const bool isSelectionAction)
 {
     if (!renderData) {
         CORE_LOG_E("GsEditor::ExecuteAction: renderData is nullptr!");
@@ -504,6 +531,9 @@ void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExec
     context.renderData = renderData;
     context.actionIndex = actionIndex;
     context.modifyingPassIdx = modifyingPassIdx;
+    context.gsOrigIdBuffer = gsOrigIdBuffer;
+    context.gsOrigIdBufferCapacity = gsOrigIdBufferCapacity_;
+    context.compactionIdx = compactionIdx;
     context.bufferPingPong = stackBufferPingPong_;
 
     executor->Execute(cmdList, action, context);
@@ -635,6 +665,22 @@ RENDER_NS::RenderHandleReference GsEditor::GetGsEditedBuffer()
         }
         return gsEditSplatData0;
     }
+}
+
+RENDER_NS::RenderHandleReference GsEditor::GetGsEditedSplatOrigIds(uint32_t& elementOffset)
+{
+    elementOffset = 0u;
+    // no compaction in the last replay: the slots still are in original order
+    if (compactionCount_ == 0u || !gsOrigIdBuffer) {
+        return {};
+    }
+    elementOffset = gsOrigIdBufferCapacity_ * ((compactionCount_ - 1u) % 2u);
+    return gsOrigIdBuffer;
+}
+
+uint32_t GsEditor::GetCompactionCount() const
+{
+    return compactionCount_;
 }
 
 RENDER_NS::RenderHandleReference GsEditor::GetIndirectDispatchBuffer()

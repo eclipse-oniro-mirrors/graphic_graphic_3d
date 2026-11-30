@@ -1437,6 +1437,11 @@ void RenderNodeGsRender::CheckEnsureEditorState()
         gsEditor_.reset();
         // clear the stack for future use
         dataStoreEdit_->ClearEditActionStack();
+        // the published edited buffer and its slot mapping belonged to the
+        // editor that was just destroyed; rendering is back on the immutable
+        // buffer
+        dataStoreEdit_->SetEditedSplatBuffer({});
+        dataStoreEdit_->SetEditedSplatOrigIds({}, 0u);
         CORE_LOG_I("RenderNodeGsRender: GS Editor Destroyed");
     }
 }
@@ -1929,13 +1934,25 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
                 if (gsEditor_->ExecuteStack(cmdList) || dataStoreEdit_->GetEditActionStack().empty()) {
                     dataStoreEdit_->MarkStackAsExecuted();
                 }
+                // A compaction assigns output slots with GPU atomics, so the
+                // slot order of the edited buffer -- and with it the slot ->
+                // absolute index mapping -- may change on every such replay.
+                if (gsEditor_->GetCompactionCount() > 0u) {
+                    dataStoreEdit_->SetEditReplayGeneration(++editReplayGeneration_);
+                }
             }
 
             gsHandlesCache_.gsSplatDataRender = gsEditor_->GetGsEditedBuffer();
             // Publish the edited buffer for the floater detection node: it
-            // renders this buffer so each decayed FloaterRemovalRemove op
-            // carries indices valid at its own stack position.
+            // renders this buffer, so detection runs on what is on screen.
             dataStoreEdit_->SetEditedSplatBuffer(gsHandlesCache_.gsSplatDataRender);
+            // ... together with the mapping that turns detected slots into
+            // the absolute indices the decayed floater ops are stored with.
+            {
+                uint32_t origIdOffset = 0u;
+                const RENDER_NS::RenderHandleReference origIds = gsEditor_->GetGsEditedSplatOrigIds(origIdOffset);
+                dataStoreEdit_->SetEditedSplatOrigIds(origIds, origIdOffset);
+            }
             if (g_r4dbgFrame <= 10u || g_r4dbgFrame % 100u == 0u) {
                 R4DBG("[R4DBG] publish: renderSplats id=%u orig id=%u diff=%d",
                     (unsigned)gsHandlesCache_.gsSplatDataRender.GetHandle().id,

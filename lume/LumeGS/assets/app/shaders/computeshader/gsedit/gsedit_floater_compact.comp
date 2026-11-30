@@ -8,13 +8,22 @@
 // the selection semantics of gsedit_remove_selection cannot leak in: binding
 // 3 is ALWAYS the private mask here, it is never cleared (the prep pass
 // clears it) and the user's shared selection buffer is neither read nor
-// written. Bindings 5..7 belong to the shared generic layout and are unused.
+// written.
+// The list behind the mask holds ABSOLUTE (immutable-buffer) indices: the
+// splat in slot globalId is tested against the mask at its absolute index,
+// looked up in the original-index buffer (binding 5). Compaction writes
+// survivors to slots handed out by an atomic, so the slot order differs
+// between replays; the absolute index is carried along with each splat.
+// Bindings 6..7 belong to the shared generic layout and are unused.
 //
 //   binding 0 - immutable input splat data
 //   binding 1 - ping-pong buffer 0
 //   binding 2 - ping-pong buffer 1
-//   binding 3 - floater remove mask (private, [1+idx] = remove flag)
+//   binding 3 - floater remove mask (private, [1+absolute index] = remove flag)
 //   binding 4 - indirect dispatch counter (prevCounter in, counter out)
+//   binding 5 - original-index buffer, two halves: the compaction with index
+//               uPc.data[0] reads half (index - 1) % 2 and writes half
+//               index % 2, uPc.data[1] entries each
 
 #include "3d/shaders/common/3d_dm_structures_common.h"
 #include "common/gs_struct_common.h"
@@ -46,13 +55,13 @@ layout(set = 0, binding = 4, std430) restrict buffer indirectDispatchCounterBuff
     IndirectEditDispatchCounterBuffer indirectCounter;
 };
 
-// Layout-required bindings, unused by this shader but declared so the shader
-// matches the shared generic pipeline layout exactly.
-layout(set = 0, binding = 5, std430) readonly restrict buffer actionDataStructBuffer
+layout(set = 0, binding = 5, std430) restrict buffer gsOriginalIndexBuffer
 {
-    ActionCameraDataStruct actionDataStruct[];
+    uint gsOriginalIndices[];
 };
 
+// Layout-required bindings, unused by this shader but declared so the shader
+// matches the shared generic pipeline layout exactly.
 layout(set = 0, binding = 6, std140) readonly uniform uCameraMatrices
 {
     GsCameraUboStruct cameraUbo;
@@ -87,7 +96,17 @@ GsSplatData GetSplatData(const uint readIndex)
     }
 }
 
-void WriteDataOut(const GsSplatData splatData)
+// Absolute index of the splat currently sitting in slot readIndex. Without an
+// earlier compaction the slots still are in original order.
+uint GetOriginalIndex(const uint readIndex)
+{
+    if (uPc.data[0] == 0u) {
+        return readIndex;
+    }
+    return gsOriginalIndices[uPc.data[1] * ((uPc.data[0] - 1u) % 2u) + readIndex];
+}
+
+void WriteDataOut(const GsSplatData splatData, const uint originalIndex)
 {
     // increment count for next pass
     const uint splatWriteIdx = atomicAdd(indirectCounter.counter, 1u);
@@ -99,6 +118,9 @@ void WriteDataOut(const GsSplatData splatData)
     } else {
         editGsData0[splatWriteIdx] = splatData;
     }
+
+    // the survivor keeps its absolute index wherever the compaction puts it
+    gsOriginalIndices[uPc.data[1] * (uPc.data[0] % 2u) + splatWriteIdx] = originalIndex;
 }
 
 layout(local_size_x = GS_EDIT_WORKGROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
@@ -110,7 +132,11 @@ void main()
         return;
     }
 
-    if (floaterRemoveMask[globalId + 1u] != 1u) {
-        WriteDataOut(GetSplatData(globalId));
+    // the mask is indexed by absolute index, so the result does not depend
+    // on how earlier compactions ordered the slots
+    const uint originalIndex = GetOriginalIndex(globalId);
+
+    if (floaterRemoveMask[originalIndex + 1u] != 1u) {
+        WriteDataOut(GetSplatData(globalId), originalIndex);
     }
 }

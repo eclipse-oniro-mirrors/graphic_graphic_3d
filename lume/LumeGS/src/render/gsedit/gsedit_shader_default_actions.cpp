@@ -67,6 +67,16 @@ RemoveSelectedExecutor::RemoveSelectedExecutor(RENDER_NS::IRenderNodeContextMana
                                        })
 {}
 
+void RemoveSelectedExecutor::PrepareCustomBindings(RENDER_NS::IDescriptorSetBinder& set0Binder,
+    const GsEditAction& action, GsEditPushConstantData& pcData, const ActionExecutionContext& context)
+{
+    (void)action;
+    set0Binder.BindBuffer(5u, context.gsOrigIdBuffer.GetHandle(), 0);
+    // compaction index and half capacity, see gsedit_remove_selection.comp
+    pcData.data[0] = context.compactionIdx;
+    pcData.data[1] = context.gsOrigIdBufferCapacity;
+}
+
 // executor for selection inverse
 InvertSelectionExecutor::InvertSelectionExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr)
     : ShaderActionExecutor(contextMgr, {
@@ -482,6 +492,12 @@ void FloaterRemovalRemoveExecutor::Execute(
         CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: no splats in the edit context!");
         return;
     }
+    // the frozen list holds absolute indices: they are resolved against the
+    // current slot order through the original-index buffer
+    if (!context.gsOrigIdBuffer || context.gsOrigIdBufferCapacity == 0u) {
+        CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: original index buffer missing!");
+        return;
+    }
     if (!EnsureRemoveMaskBuffer(context, numSplats)) {
         return;
     }
@@ -510,8 +526,8 @@ void FloaterRemovalRemoveExecutor::Execute(
     cmdList.AddCustomBarrierPoint();
 
     // Pass 2: build the private remove mask from the frozen index list
-    // ([0] = count, [1..count] = splat indices valid at this op's stack
-    // position). The list is bound per action.
+    // ([0] = count, [1..count] = ABSOLUTE splat indices). The list is bound
+    // per action.
     if (params->count > 0u) {
         const PsoData& pso = ResolvePso(buildPass_);
         cmdList.BindPipeline(pso.psoHandle);
@@ -540,7 +556,9 @@ void FloaterRemovalRemoveExecutor::Execute(
         compactPass_.binder->BindBuffer(2u, context.gsEditSplatData1.GetHandle(), 0);
         compactPass_.binder->BindBuffer(3u, maskHandle, 0);
         compactPass_.binder->BindBuffer(4u, indirectHandle, 0);
-        compactPass_.binder->BindBuffer(5u, context.perActionDataBuffer.GetHandle(), 0);
+        // binding 5 is the per-action camera data in the generic layout; the
+        // compaction does not use it and takes the original-index buffer
+        compactPass_.binder->BindBuffer(5u, context.gsOrigIdBuffer.GetHandle(), 0);
         compactPass_.binder->BindBuffer(6u, context.cameraUniformBuffer.GetHandle(), 0);
         compactPass_.binder->BindBuffer(7u, context.gsDynamicDataBuffer.GetHandle(), 0);
         const auto& setHandle = compactPass_.binder->GetDescriptorSetHandle();
@@ -551,6 +569,9 @@ void FloaterRemovalRemoveExecutor::Execute(
         pcData.editCommon.bufferFlipIndex = context.bufferPingPong ? 1u : 0u;
         pcData.editCommon.editPassIndex = context.modifyingPassIdx;
         pcData.editCommon.actionIndex = context.actionIndex;
+        // compaction index and half capacity, see gsedit_floater_compact.comp
+        pcData.data[0] = context.compactionIdx;
+        pcData.data[1] = context.gsOrigIdBufferCapacity;
 
         BASE_NS::ByteArray pushConstantData(GS_EDIT_PUSH_CONSTANT_MAX_SIZE);
         BASE_NS::CloneData(

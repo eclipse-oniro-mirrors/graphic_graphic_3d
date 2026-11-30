@@ -301,6 +301,16 @@ private:
     // Returns true on success.
     bool FinishFloaterRemovalRun(uint32_t compactCount);
 
+    // True if the request this run was started for (same task id) is still on
+    // top of the edit stack.
+    bool IsOwnRequestOnStackTop() const;
+
+    // Detection renders the edited splat buffer, so the compact list holds
+    // SLOT numbers. Converts them in place to absolute (immutable-buffer)
+    // indices through the mapping published with that buffer. Returns false
+    // if a slot or the mapping cannot be trusted.
+    bool ResolveOriginalIndices(BASE_NS::vector<uint32_t>& slots) const;
+
     void RecordWeightedPass(RENDER_NS::IRenderCommandList& commandList, bool applyCumulativeMask = true);
     void RecordOpaquePass(RENDER_NS::IRenderCommandList& commandList, bool applyCumulativeMask = true);
     void RecordDepthResolve(RENDER_NS::IRenderCommandList& commandList, bool accumulateEvidence);
@@ -361,6 +371,15 @@ private:
     // DONE-stage retry state: the compact dispatch may still be in flight on
     // the GPU when the first DONE frame reads the list.
     uint32_t doneFrames_ { 0u };
+    // Task id of the request this run was started for.
+    uint64_t runTaskId_ { 0u };
+    // True if the buffer this run renders had a slot -> absolute index mapping
+    // when the run started (i.e. a compaction had reordered it).
+    bool runHasSlotMapping_ { false };
+    // Edit replay generation while detection ran. A replay that compacts may
+    // reorder the splat slots, which invalidates both the rendered content and
+    // the slot -> absolute index mapping the result is translated with.
+    uint32_t runReplayGeneration_ { 0u };
 };
 
 } // namespace GS

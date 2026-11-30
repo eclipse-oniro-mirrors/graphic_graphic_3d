@@ -67,6 +67,14 @@ public:
 protected:
     virtual void PrepareCustomPushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) {};
 
+    // Called with the default set 0 bindings and the common push constant
+    // fields already set, right before the descriptor set is updated. Lets an
+    // executor replace individual bindings and/or add push constant data that
+    // depends on the execution context.
+    virtual void PrepareCustomBindings(RENDER_NS::IDescriptorSetBinder& set0Binder, const GsEditAction& action,
+        GsEditPushConstantData& pcData, const ActionExecutionContext& context)
+    {}
+
     struct PsoData {
         RENDER_NS::RenderHandle psoHandle;
         RENDER_NS::PushConstant pushConstant;
