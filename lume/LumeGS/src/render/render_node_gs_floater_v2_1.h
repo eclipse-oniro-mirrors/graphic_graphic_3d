@@ -58,7 +58,8 @@ namespace GS {
  *   D10: Multi-frame state machine: one stage per ExecuteFrame call.
  *   D11: FloaterRemoval pushed LAST (stack top) for O(1) undo check.
  *   D12: All config thresholds baked into source; no external param.
- *   D16: SelectByIndex + v2_1_compact_indices.comp replaces SelectByMask.
+ *   D16: the detected list is applied by the dedicated FloaterRemovalRemove op
+ *        (absolute indices), not by SelectByIndex + RemoveSelected.
  *   D17: Zero-Gaussian guard -- if count==0, pop the request without a trace.
  *   D19: GpuFrameParams kept as private member, uploaded per peel frame.
  *   CC3:  ExecuteFrame is a multi-frame state machine (PREPARE->SORT->PEEL x15->COMPACT).
@@ -192,7 +193,7 @@ private:
         RENDER_NS::RenderHandleReference opaqueLinearDepth;
         RENDER_NS::RenderHandleReference opaqueOwnerId;
         RENDER_NS::RenderHandleReference opaqueHardwareDepth;
-        // D16: compact index buffer for SelectByIndex action.
+        // D16: compact index buffer holding the detected floater slots.
         RENDER_NS::RenderHandleReference compactIndexBuffer;
         // Scratch progress buffer written by clear_aux and mask_update shaders.
         RENDER_NS::RenderHandleReference progress;

@@ -78,6 +78,12 @@ struct Select3DBox : IGsEditActionParams {
     BASE_NS::Math::Vec3 max;
 };
 
+// Selects the splats with the given ABSOLUTE (immutable-buffer) indices. A
+// compaction assigns output slots with GPU atomics and may order them
+// differently on every replay, so slot numbers are not stable: the indices
+// always refer to the model as loaded. Indices of splats that were removed
+// earlier select nothing. CPU side: the index array and its length; GPU side:
+// the uploaded buffer, [count, idx0, idx1, ...].
 struct SelectByIndex : IGsEditActionParams {
     uint32_t* indices;
     size_t bufSize {};

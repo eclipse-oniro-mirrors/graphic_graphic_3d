@@ -46,6 +46,8 @@ public:
 
     virtual void Select(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) = 0;
     virtual void Select(float minX, float minY, float maxX, float maxY) = 0;
+    // indices are ABSOLUTE splat indices of the model as loaded (not slots of
+    // the edited buffer, which a compaction may reorder on every replay)
     virtual void Select(const BASE_NS::vector<uint32_t>& indices) = 0;
     virtual void Select(uint32_t width, uint32_t height, uint32_t rowSize, BASE_NS::Format format, void* data) = 0;
     virtual void InvertSelection() = 0;

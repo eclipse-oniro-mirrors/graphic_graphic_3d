@@ -24,6 +24,11 @@ namespace GS {
 
 // executors for the default shader action
 
+// Descriptor sets a multi-pass executor reserves for a pass whose bindings
+// differ per action of the same type. An action beyond it skips that pass and
+// logs once.
+constexpr uint32_t GSEDIT_MAX_PER_OP_SET_COUNT { 64u };
+
 class SelectBoxExecutor : public ShaderActionExecutor {
 public:
     explicit SelectBoxExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
@@ -88,13 +93,48 @@ protected:
     void PrepareCustomPushConstantData(const GsEditAction& action, GsEditPushConstantData& pcData) override;
 };
 
+// Selects splats by ABSOLUTE (immutable-buffer) index. Three passes: clear a
+// private bitmap over absolute indices, set the bits the action lists, then
+// mark every live slot whose absolute index (looked up in the original-index
+// buffer) is set. The shared selection mask stays slot based; it is rebuilt
+// from the absolute list on every replay, so the selection does not depend on
+// how earlier compactions ordered the slots.
 class SelectByIndexExecutor : public ShaderActionExecutor {
 public:
     explicit SelectByIndexExecutor(RENDER_NS::IRenderNodeContextManager* contextMgr);
 
+    void CalculateDescriptorCounts(
+        RENDER_NS::IRenderNodeContextManager& contextMgr, RENDER_NS::DescriptorCounts& dc) override;
+    void CreateDescriptorSets(RENDER_NS::IRenderNodeContextManager& contextMgr) override;
+
 protected:
+    // the apply pass; the clear and build passes run first
     void Execute(RENDER_NS::IRenderCommandList& cmdList, const GsEditAction& action,
         const ActionExecutionContext& context) override;
+
+private:
+    struct Pass {
+        RENDER_NS::RenderHandle shader;
+        RENDER_NS::PipelineLayout pipelineLayout;
+        RENDER_NS::IDescriptorSetBinder::Ptr binder;
+        PsoData pso {};
+        bool psoResolved { false };
+    };
+
+    PsoData& ResolvePso(Pass& pass);
+    bool EnsureMaskBuffer(uint32_t numSplats);
+
+    // clear: binding 0 = private bitmap.
+    Pass clearPass_;
+    // build: binding 0 = private bitmap, binding 1 = the action's index list.
+    // One descriptor set per action for the same reason as the floater mask
+    // build (see FloaterRemovalRemoveExecutor::buildBinders_).
+    Pass buildPass_;
+    BASE_NS::vector<RENDER_NS::IDescriptorSetBinder::Ptr> buildBinders_;
+
+    // [absolute index] = 1 for the indices of the action being executed.
+    RENDER_NS::RenderHandleReference maskBuffer_;
+    uint32_t maskGeneration_ { 0u };
 };
 
 class SelectByMaskExecutor : public ShaderActionExecutor {
@@ -216,7 +256,6 @@ private:
     // command list, and a descriptor set only ever holds its last written
     // bindings there, so each op needs a set of its own (picked by
     // ActionExecutionContext::repeatIdx).
-    static constexpr uint32_t MAX_BUILD_SET_COUNT { 64u };
     Pass buildPass_;
     BASE_NS::vector<RENDER_NS::IDescriptorSetBinder::Ptr> buildBinders_;
     // compaction: generic 8-binding layout, binding 3 = private mask,

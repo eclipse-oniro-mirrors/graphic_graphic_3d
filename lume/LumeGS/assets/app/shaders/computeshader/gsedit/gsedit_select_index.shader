@@ -4,5 +4,5 @@
         "type" : "shader"
     },
     "compute" : "gsshaders://computeshader/gsedit/gsedit_select_index.comp.spv",
-    "pipelineLayout" : "gspipelinelayouts://gsedit_index_selection.shaderpl"
+    "pipelineLayout" : "gspipelinelayouts://gsedit_generic.shaderpl"
 }
