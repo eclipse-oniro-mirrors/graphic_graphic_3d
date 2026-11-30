@@ -24,9 +24,6 @@
 #include <base/math/mathf.h>
 #include <core/intf_engine.h>
 #include <core/log.h>
-#ifndef R4DBG
-#define R4DBG(...) CORE_NS::Log(CORE_NS::ILogger::LogLevel::LOG_ERROR, "", 0, __VA_ARGS__)
-#endif
 #include <core/plugin/intf_class_register.h>
 #include <render/datastore/intf_render_data_store_manager.h>
 #include <render/device/intf_gpu_resource_manager.h>
@@ -127,11 +124,6 @@ GsEditor::GsEditor(RENDER_NS::IRenderNodeContextManager* renderNodeContextMgr)
 GsEditor::~GsEditor()
 {}
 
-static uint32_t g_r4dbgSetStack = 0;
-static uint32_t g_r4dbgRecreate = 0;
-static uint32_t g_r4dbgExec = 0;
-static uint32_t g_r4dbgEdited = 0;
-
 void GsEditor::InitializeExecutors()
 {
     actionExecutors_[GsEditActionType::ClearSelection] = make_unique<ClearSelectedExecutor>(renderNodeContextMgr_);
@@ -184,19 +176,11 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
     if (!dataStoreGs_ != !dataStoreEdit_) {
         return false;
     }
-    g_r4dbgExec++;
-    if (g_r4dbgExec <= 10u || g_r4dbgExec % 100u == 0u) {
-        R4DBG("[R4DBG] ExecuteStack #%u size=%u", g_r4dbgExec,
-            (unsigned)editActionStack_.size());
-    }
 
     if (editActionStack_.empty()) {
         perActionDataBufferUpdated_ = true;
         numModifyingPasses_ = 0;
         compactionCount_ = 0u;
-        if (g_r4dbgExec <= 10u || g_r4dbgExec % 100u == 0u) {
-            R4DBG("[R4DBG] ExecuteStack #%u empty early-ret", g_r4dbgExec);
-        }
         return false;
     }
 
@@ -211,7 +195,6 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
     GsRenderData* renderData = dataStoreGs_->GetGsRenderData();
 
     if (!gsEditSplatData0 || !gsOrigIdBuffer) {
-        R4DBG("[R4DBG] ExecuteStack: edit buffers missing, created, retry next frame");
         CreateBuffers(cmdList, renderData);
         return false;
     }
@@ -281,10 +264,6 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
         cmdList.AddCustomBarrierPoint();
     }
 
-    if (g_r4dbgExec <= 10u || g_r4dbgExec % 100u == 0u) {
-        R4DBG("[R4DBG] ExecuteStack #%u executed ok, modifyingPasses=%u", g_r4dbgExec,
-            (unsigned)numModifyingPasses_);
-    }
     return true;
 }
 
@@ -297,11 +276,6 @@ void GsEditor::PushActionToStack(const GsEditAction& action)
 void GsEditor::SetActionStack(const BASE_NS::vector<GsEditAction>& actions)
 {
     editActionStack_ = actions;
-    g_r4dbgSetStack++;
-    if (g_r4dbgSetStack <= 10u || g_r4dbgSetStack % 100u == 0u) {
-        R4DBG("[R4DBG] SetActionStack #%u size=%u", g_r4dbgSetStack,
-            (unsigned)editActionStack_.size());
-    }
     RecreateActionCameraMatrixBuffer();
 }
 
@@ -442,11 +416,6 @@ void GsEditor::RecreateActionCameraMatrixBuffer()
     generationCounter_++;
 
     perActionDataBufferUpdated_ = false;
-    g_r4dbgRecreate++;
-    if (g_r4dbgRecreate <= 10u || g_r4dbgRecreate % 100u == 0u) {
-        R4DBG("[R4DBG] RecreateActionCameraMatrixBuffer #%u byteSize=%u", g_r4dbgRecreate,
-            (unsigned)perActionBuffer.byteSize);
-    }
 }
 
 void GsEditor::UpdateActionCameraMatrixBufferData()
@@ -647,30 +616,16 @@ void GsEditor::CreateDescriptorSets()
 
 RENDER_NS::RenderHandleReference GsEditor::GetGsEditedBuffer()
 {
-    g_r4dbgEdited++;
-    const bool bounded = g_r4dbgEdited <= 10u || g_r4dbgEdited % 100u == 0u;
     if (numModifyingPasses_ == 0 && dataStoreGs_) {
         auto renderData = dataStoreGs_->GetGsRenderData();
         if (renderData) {
-            if (bounded) {
-                R4DBG("[R4DBG] GetGsEditedBuffer #%u -> ORIGINAL id=%u", g_r4dbgEdited,
-                    (unsigned)renderData->gsSplatData.GetHandle().id);
-            }
             return renderData->gsSplatData;
         }
     }
 
     if (!stackBufferPingPong_) {
-        if (bounded) {
-            R4DBG("[R4DBG] GetGsEditedBuffer #%u -> EDIT1 id=%u", g_r4dbgEdited,
-                (unsigned)gsEditSplatData1.GetHandle().id);
-        }
         return gsEditSplatData1;
     } else {
-        if (bounded) {
-            R4DBG("[R4DBG] GetGsEditedBuffer #%u -> EDIT0 id=%u", g_r4dbgEdited,
-                (unsigned)gsEditSplatData0.GetHandle().id);
-        }
         return gsEditSplatData0;
     }
 }

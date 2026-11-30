@@ -30,9 +30,6 @@
 #include <base/math/matrix_util.h>
 #include <core/intf_engine.h>
 #include <core/log.h>
-#ifndef R4DBG
-#define R4DBG(...) CORE_NS::Log(CORE_NS::ILogger::LogLevel::LOG_ERROR, "", 0, __VA_ARGS__)
-#endif
 #include <core/namespace.h>
 #include <core/perf/cpu_perf_scope.h>
 #include <core/util/parallel_sort.h>
@@ -97,18 +94,12 @@ uint32_t RenderDataStoreGsEdit::PushGsEditAction(const GsEditAction editAction)
 
     const uint32_t actionIdx = static_cast<uint32_t>(editActionStack_.size() - 1u);
     queuedCameraUpdates_.push_back(actionIdx);
-    R4DBG("[R4DBG] PushGsEditAction type=%u size=%u", (unsigned)editAction.type,
-        (unsigned)editActionStack_.size());
 
     return actionIdx;
 }
 
 uint32_t RenderDataStoreGsEdit::PopGsEditAction()
 {
-    if (!editActionStack_.empty()) {
-        R4DBG("[R4DBG] PopGsEditAction type=%u sizeBefore=%u", (unsigned)editActionStack_.back().type,
-            (unsigned)editActionStack_.size());
-    }
     editActionStack_.pop_back();
     actionStackUpdated_ = true;
     // Pending camera updates for popped actions would index past the (now
@@ -130,7 +121,6 @@ bool RenderDataStoreGsEdit::HasActionStackBeendUpdated() const
 
 void RenderDataStoreGsEdit::MarkStackAsExecuted()
 {
-    R4DBG("[R4DBG] MarkStackAsExecuted");
     actionStackUpdated_ = false;
 }
 
