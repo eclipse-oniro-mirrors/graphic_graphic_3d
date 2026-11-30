@@ -138,7 +138,7 @@ private:
     // execute a single action
     void ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExecutor* executor, const GsEditAction& action,
         GsRenderData* renderData, const uint32_t actionIndex, const uint32_t modifyingPassIdx,
-        const uint32_t compactionIdx, const bool isSelectionAction);
+        const uint32_t compactionIdx, const uint32_t repeatIdx, const bool isSelectionAction);
 
     // updates the indirect dispatch sizes and zeroes the count
     void ExecuteUpdateIndirectDispatch(RENDER_NS::IRenderCommandList& cmdList, const uint32_t numInputSplats,

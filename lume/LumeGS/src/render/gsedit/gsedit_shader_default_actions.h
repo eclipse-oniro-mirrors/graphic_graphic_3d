@@ -16,6 +16,8 @@
 #ifndef GS_SHADER_DEFAULT_ACTIONS_H
 #define GS_SHADER_DEFAULT_ACTIONS_H
 
+#include <base/containers/vector.h>
+
 #include "gsedit_shader_action_executor.h"
 
 namespace GS {
@@ -197,7 +199,6 @@ private:
     struct Pass {
         RENDER_NS::RenderHandle shader;
         RENDER_NS::PipelineLayout pipelineLayout;
-        RENDER_NS::IDescriptorSetBinder::Ptr binder;
         PsoData pso {};
         bool psoResolved { false };
     };
@@ -209,11 +210,19 @@ private:
 
     // prep: binding 0 = counter buffer, binding 1 = private mask.
     Pass prepPass_;
-    // mask build: binding 0 = private mask, binding 1 = frozen index list.
+    RENDER_NS::IDescriptorSetBinder::Ptr prepBinder_;
+    // mask build: binding 0 = private mask, binding 1 = the op's absolute
+    // index list. Every op of a replay binds a different list into the same
+    // command list, and a descriptor set only ever holds its last written
+    // bindings there, so each op needs a set of its own (picked by
+    // ActionExecutionContext::repeatIdx).
+    static constexpr uint32_t MAX_BUILD_SET_COUNT { 64u };
     Pass buildPass_;
+    BASE_NS::vector<RENDER_NS::IDescriptorSetBinder::Ptr> buildBinders_;
     // compaction: generic 8-binding layout, binding 3 = private mask,
     // binding 5 = original-index buffer.
     Pass compactPass_;
+    RENDER_NS::IDescriptorSetBinder::Ptr compactBinder_;
 
     RENDER_NS::RenderHandleReference removeMaskBuffer_;
     uint32_t removeMaskGeneration_ { 0u };

@@ -20,6 +20,7 @@
 #include <3d/implementation_uids.h>
 #include <3d/namespace.h>
 #include <3d/render/intf_render_node_scene_util.h>
+#include <array>
 #include <base/math/mathf.h>
 #include <core/intf_engine.h>
 #include <core/log.h>
@@ -224,8 +225,13 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
 
     ClearSelection(cmdList);
 
+    // how often each action type has occurred in this replay (see
+    // ActionExecutionContext::repeatIdx)
+    std::array<uint32_t, static_cast<size_t>(GsEditActionType::NumActions)> typeRepeatCounts {};
+
     for (size_t actionIdx = 0; actionIdx < editActionStack_.size(); actionIdx++) {
         const GsEditActionType actionType = editActionStack_[actionIdx].type;
+        const uint32_t repeatIdx = typeRepeatCounts[static_cast<size_t>(actionType)]++;
 
         auto it = actionExecutors_.find(actionType);
         if (it == actionExecutors_.end()) {
@@ -251,6 +257,7 @@ bool GsEditor::ExecuteStack(RENDER_NS::IRenderCommandList& cmdList)
             static_cast<uint32_t>(actionIdx),
             numModifyingPasses_,
             compactionCount_,
+            repeatIdx,
             isSelectionAction);
 
         // Barrier between actions so next action sees counter/buffer writes
@@ -497,7 +504,7 @@ void GsEditor::ClearSelection(RENDER_NS::IRenderCommandList& cmdList)
 
 void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExecutor* executor,
     const GsEditAction& action, GsRenderData* renderData, const uint32_t actionIndex, const uint32_t modifyingPassIdx,
-    const uint32_t compactionIdx, const bool isSelectionAction)
+    const uint32_t compactionIdx, const uint32_t repeatIdx, const bool isSelectionAction)
 {
     if (!renderData) {
         CORE_LOG_E("GsEditor::ExecuteAction: renderData is nullptr!");
@@ -534,6 +541,7 @@ void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExec
     context.gsOrigIdBuffer = gsOrigIdBuffer;
     context.gsOrigIdBufferCapacity = gsOrigIdBufferCapacity_;
     context.compactionIdx = compactionIdx;
+    context.repeatIdx = repeatIdx;
     context.bufferPingPong = stackBufferPingPong_;
 
     executor->Execute(cmdList, action, context);

@@ -417,7 +417,8 @@ void FloaterRemovalRemoveExecutor::CalculateDescriptorCounts(
     buildPass_.shader = shaderMgr.GetShaderHandle("gsshaders://computeshader/gsedit/gsedit_floater_build_mask.shader");
     buildPass_.pipelineLayout = shaderMgr.GetPipelineLayout(
         shaderMgr.GetPipelineLayoutHandle("gspipelinelayouts://gsedit_floater.shaderpl"));
-    GetDescriptorCountsFromLayout(buildPass_.pipelineLayout, 0u, 1u, dc);
+    // one set per floater removal op of a replay, see buildBinders_
+    GetDescriptorCountsFromLayout(buildPass_.pipelineLayout, 0u, MAX_BUILD_SET_COUNT, dc);
 
     compactPass_.shader = shaderMgr.GetShaderHandle("gsshaders://computeshader/gsedit/gsedit_floater_compact.shader");
     compactPass_.pipelineLayout =
@@ -429,10 +430,17 @@ void FloaterRemovalRemoveExecutor::CalculateDescriptorCounts(
 void FloaterRemovalRemoveExecutor::CreateDescriptorSets(RENDER_NS::IRenderNodeContextManager& contextMgr)
 {
     auto& descriptorSetMgr = contextMgr.GetDescriptorSetManager();
-    for (Pass* pass : { &prepPass_, &buildPass_, &compactPass_ }) {
-        const RENDER_NS::RenderHandle setDescHandle = descriptorSetMgr.CreateDescriptorSet(0u, pass->pipelineLayout);
-        pass->binder = descriptorSetMgr.CreateDescriptorSetBinder(
-            setDescHandle, pass->pipelineLayout.descriptorSetLayouts[0u].bindings);
+    const auto createBinder = [&descriptorSetMgr](const Pass& pass) {
+        const RENDER_NS::RenderHandle setDescHandle = descriptorSetMgr.CreateDescriptorSet(0u, pass.pipelineLayout);
+        return descriptorSetMgr.CreateDescriptorSetBinder(
+            setDescHandle, pass.pipelineLayout.descriptorSetLayouts[0u].bindings);
+    };
+    prepBinder_ = createBinder(prepPass_);
+    compactBinder_ = createBinder(compactPass_);
+    buildBinders_.clear();
+    buildBinders_.reserve(MAX_BUILD_SET_COUNT);
+    for (uint32_t idx = 0u; idx < MAX_BUILD_SET_COUNT; ++idx) {
+        buildBinders_.emplace_back(createBinder(buildPass_));
     }
 }
 
@@ -474,7 +482,7 @@ bool FloaterRemovalRemoveExecutor::EnsureRemoveMaskBuffer(
 void FloaterRemovalRemoveExecutor::Execute(
     RENDER_NS::IRenderCommandList& cmdList, const GsEditAction& action, const ActionExecutionContext& context)
 {
-    if (!contextMgr_ || !prepPass_.binder || !buildPass_.binder || !compactPass_.binder) {
+    if (!contextMgr_ || !prepBinder_ || !compactBinder_ || buildBinders_.empty()) {
         CORE_LOG_E("FloaterRemovalRemoveExecutor::Execute: Descriptor set binders not created!");
         return;
     }
@@ -512,10 +520,10 @@ void FloaterRemovalRemoveExecutor::Execute(
     {
         const PsoData& pso = ResolvePso(prepPass_);
         cmdList.BindPipeline(pso.psoHandle);
-        prepPass_.binder->BindBuffer(0u, indirectHandle, 0);
-        prepPass_.binder->BindBuffer(1u, maskHandle, 0);
-        const auto& setHandle = prepPass_.binder->GetDescriptorSetHandle();
-        cmdList.UpdateDescriptorSet(setHandle, prepPass_.binder->GetDescriptorSetLayoutBindingResources());
+        prepBinder_->BindBuffer(0u, indirectHandle, 0);
+        prepBinder_->BindBuffer(1u, maskHandle, 0);
+        const auto& setHandle = prepBinder_->GetDescriptorSetHandle();
+        cmdList.UpdateDescriptorSet(setHandle, prepBinder_->GetDescriptorSetLayoutBindingResources());
         cmdList.BindDescriptorSet(0, setHandle);
         const FloaterPrepPushData prepPc {
             context.modifyingPassIdx == 0u ? numSplats : 0u, numSplats, 0u, 0u };
@@ -526,21 +534,31 @@ void FloaterRemovalRemoveExecutor::Execute(
     cmdList.AddCustomBarrierPoint();
 
     // Pass 2: build the private remove mask from the frozen index list
-    // ([0] = count, [1..count] = ABSOLUTE splat indices). The list is bound
-    // per action.
+    // ([0] = count, [1..count] = ABSOLUTE splat indices). Every op binds its
+    // own list, so it also uses its own descriptor set.
     if (params->count > 0u) {
-        const PsoData& pso = ResolvePso(buildPass_);
-        cmdList.BindPipeline(pso.psoHandle);
-        buildPass_.binder->BindBuffer(0u, maskHandle, 0);
-        buildPass_.binder->BindBuffer(1u, params->indices.GetHandle(), 0);
-        const auto& setHandle = buildPass_.binder->GetDescriptorSetHandle();
-        cmdList.UpdateDescriptorSet(setHandle, buildPass_.binder->GetDescriptorSetLayoutBindingResources());
-        cmdList.BindDescriptorSet(0, setHandle);
-        const FloaterBuildPushData buildPc { params->count, numSplats, 0u, 0u };
-        cmdList.PushConstant(pso.pushConstant, reinterpret_cast<const uint8_t*>(&buildPc));
-        cmdList.Dispatch((params->count + GS_EDIT_WORKGROUP_SIZE - 1u) / GS_EDIT_WORKGROUP_SIZE, 1u, 1u);
-        cmdList.CustomMemoryBarrier(FUSED_COMPUTE_WRITE, FUSED_COMPUTE_READ_WRITE);
-        cmdList.AddCustomBarrierPoint();
+        if (context.repeatIdx >= buildBinders_.size()) {
+            // Beyond MAX_BUILD_SET_COUNT ops in one replay. Skipping the mask
+            // build keeps every other op correct; this one removes nothing.
+            CORE_LOG_ONCE_E("gsedit_floater_remove_build_set_overflow",
+                "FloaterRemovalRemoveExecutor::Execute: more than %u floater removal ops in one replay, the "
+                "removal of op %u is skipped",
+                static_cast<uint32_t>(buildBinders_.size()), context.repeatIdx);
+        } else {
+            auto& buildBinder = *buildBinders_[context.repeatIdx];
+            const PsoData& pso = ResolvePso(buildPass_);
+            cmdList.BindPipeline(pso.psoHandle);
+            buildBinder.BindBuffer(0u, maskHandle, 0);
+            buildBinder.BindBuffer(1u, params->indices.GetHandle(), 0);
+            const auto& setHandle = buildBinder.GetDescriptorSetHandle();
+            cmdList.UpdateDescriptorSet(setHandle, buildBinder.GetDescriptorSetLayoutBindingResources());
+            cmdList.BindDescriptorSet(0, setHandle);
+            const FloaterBuildPushData buildPc { params->count, numSplats, 0u, 0u };
+            cmdList.PushConstant(pso.pushConstant, reinterpret_cast<const uint8_t*>(&buildPc));
+            cmdList.Dispatch((params->count + GS_EDIT_WORKGROUP_SIZE - 1u) / GS_EDIT_WORKGROUP_SIZE, 1u, 1u);
+            cmdList.CustomMemoryBarrier(FUSED_COMPUTE_WRITE, FUSED_COMPUTE_READ_WRITE);
+            cmdList.AddCustomBarrierPoint();
+        }
     }
 
     // Pass 3: dedicated compaction shader -- drops splats flagged in the
@@ -551,18 +569,18 @@ void FloaterRemovalRemoveExecutor::Execute(
     {
         const PsoData& pso = ResolvePso(compactPass_);
         cmdList.BindPipeline(pso.psoHandle);
-        compactPass_.binder->BindBuffer(0u, context.immutableSplatData.GetHandle(), 0);
-        compactPass_.binder->BindBuffer(1u, context.gsEditSplatData0.GetHandle(), 0);
-        compactPass_.binder->BindBuffer(2u, context.gsEditSplatData1.GetHandle(), 0);
-        compactPass_.binder->BindBuffer(3u, maskHandle, 0);
-        compactPass_.binder->BindBuffer(4u, indirectHandle, 0);
+        compactBinder_->BindBuffer(0u, context.immutableSplatData.GetHandle(), 0);
+        compactBinder_->BindBuffer(1u, context.gsEditSplatData0.GetHandle(), 0);
+        compactBinder_->BindBuffer(2u, context.gsEditSplatData1.GetHandle(), 0);
+        compactBinder_->BindBuffer(3u, maskHandle, 0);
+        compactBinder_->BindBuffer(4u, indirectHandle, 0);
         // binding 5 is the per-action camera data in the generic layout; the
         // compaction does not use it and takes the original-index buffer
-        compactPass_.binder->BindBuffer(5u, context.gsOrigIdBuffer.GetHandle(), 0);
-        compactPass_.binder->BindBuffer(6u, context.cameraUniformBuffer.GetHandle(), 0);
-        compactPass_.binder->BindBuffer(7u, context.gsDynamicDataBuffer.GetHandle(), 0);
-        const auto& setHandle = compactPass_.binder->GetDescriptorSetHandle();
-        cmdList.UpdateDescriptorSet(setHandle, compactPass_.binder->GetDescriptorSetLayoutBindingResources());
+        compactBinder_->BindBuffer(5u, context.gsOrigIdBuffer.GetHandle(), 0);
+        compactBinder_->BindBuffer(6u, context.cameraUniformBuffer.GetHandle(), 0);
+        compactBinder_->BindBuffer(7u, context.gsDynamicDataBuffer.GetHandle(), 0);
+        const auto& setHandle = compactBinder_->GetDescriptorSetHandle();
+        cmdList.UpdateDescriptorSet(setHandle, compactBinder_->GetDescriptorSetLayoutBindingResources());
         cmdList.BindDescriptorSet(0, setHandle);
 
         GsEditPushConstantData pcData {};

@@ -59,6 +59,11 @@ struct ActionExecutionContext {
     // Index of this action among the splat-reordering (compaction) actions of
     // the current replay.
     uint32_t compactionIdx{0};
+    // Index of this action among the actions of the same type in the current
+    // replay (0 for the first one). Executors that bind per-action resources
+    // use it to pick a descriptor set of their own: within one command list a
+    // set only ever holds its last written bindings.
+    uint32_t repeatIdx{0};
     bool bufferPingPong{true};  // if true, read from gsEditSplatData0, write to gsEditSplatData1
 };
 
