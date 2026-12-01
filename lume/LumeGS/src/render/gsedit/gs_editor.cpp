@@ -279,6 +279,22 @@ void GsEditor::SetActionStack(const BASE_NS::vector<GsEditAction>& actions)
     RecreateActionCameraMatrixBuffer();
 }
 
+bool GsEditor::HasActionStack(const BASE_NS::vector<GsEditAction>& actions) const
+{
+    if (actions.size() != editActionStack_.size()) {
+        return false;
+    }
+    for (size_t idx = 0; idx < actions.size(); ++idx) {
+        // comparing the params objects by identity is enough: every pushed
+        // action owns its own
+        if (actions[idx].type != editActionStack_[idx].type ||
+            actions[idx].params.get() != editActionStack_[idx].params.get()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 uint32_t GsEditor::PopActionFromStack()
 {
     editActionStack_.pop_back();

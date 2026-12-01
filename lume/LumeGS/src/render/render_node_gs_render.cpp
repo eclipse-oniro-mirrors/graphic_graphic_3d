@@ -1896,25 +1896,34 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             }
 
             if (dataStoreEdit_->HasActionStackBeendUpdated()) {
-                // Re-sync the editor's stack copy at execution time: the floater
-                // detection node pops the pending request and pushes the decayed
-                // op during ITS PreExecuteFrame -- i.e. after this node's
-                // PreExecuteFrame already copied the stack. Executing that stale
-                // copy would run the no-op request and MarkStackAsExecuted would
-                // then swallow the freshly pushed decayed op (it never replays).
-                gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
-                // An empty stack returns false from ExecuteStack; it must still
-                // be marked as executed, otherwise actionStackUpdated_ stays
-                // true forever and the editor recreates its per-action camera
-                // buffer every frame.
-                if (gsEditor_->ExecuteStack(cmdList) || dataStoreEdit_->GetEditActionStack().empty()) {
-                    dataStoreEdit_->MarkStackAsExecuted();
-                }
-                // A compaction assigns output slots with GPU atomics, so the
-                // slot order of the edited buffer -- and with it the slot ->
-                // absolute index mapping -- may change on every such replay.
-                if (gsEditor_->GetCompactionCount() > 0u) {
-                    dataStoreEdit_->SetEditReplayGeneration(++editReplayGeneration_);
+                // The editor's stack copy was synced in PreExecuteFrame. The
+                // floater detection node pops the pending request and pushes
+                // the decayed op during ITS PreExecuteFrame -- i.e. after this
+                // node's PreExecuteFrame already synced. Executing that stale
+                // copy would run the no-op request and MarkStackAsExecuted
+                // would then swallow the freshly pushed decayed op (it never
+                // replays). The copy cannot be re-synced here either: a buffer
+                // created during ExecuteFrame is not mappable until the
+                // frame's render nodes are done, and ExecuteStack maps the
+                // per-action camera buffer right away. So leave the stack
+                // marked as updated and let the next frame's PreExecuteFrame
+                // sync it.
+                const auto& editStack = dataStoreEdit_->GetEditActionStack();
+                if (editStack.empty() || gsEditor_->HasActionStack(editStack)) {
+                    // An empty stack returns false from ExecuteStack; it must
+                    // still be marked as executed, otherwise the editor
+                    // recreates its per-action camera buffer every frame.
+                    const bool replayed = gsEditor_->ExecuteStack(cmdList);
+                    if (replayed || editStack.empty()) {
+                        dataStoreEdit_->MarkStackAsExecuted();
+                    }
+                    // A compaction assigns output slots with GPU atomics, so
+                    // the slot order of the edited buffer -- and with it the
+                    // slot -> absolute index mapping -- may change on every
+                    // such replay.
+                    if (replayed && gsEditor_->GetCompactionCount() > 0u) {
+                        dataStoreEdit_->SetEditReplayGeneration(++editReplayGeneration_);
+                    }
                 }
             }
 

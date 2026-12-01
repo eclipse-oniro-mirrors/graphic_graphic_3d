@@ -76,8 +76,15 @@ public:
     void PushActionToStack(const GsEditAction& action);
 
     // replaces the whole editor stack in one go (single perActionDataBuffer
-    // recreation instead of one per action)
+    // recreation instead of one per action). Call it outside ExecuteFrame:
+    // the per-action buffer is mapped by the next ExecuteStack, and a buffer
+    // created during ExecuteFrame cannot be mapped until the frame's render
+    // nodes are done.
     void SetActionStack(const BASE_NS::vector<GsEditAction>& actions);
+
+    // true if the editor's stack copy is the given stack: same actions (type
+    // and params) in the same order
+    bool HasActionStack(const BASE_NS::vector<GsEditAction>& actions) const;
 
     // deletes the last element from the stack and returns the index of the deleted action
     uint32_t PopActionFromStack();
