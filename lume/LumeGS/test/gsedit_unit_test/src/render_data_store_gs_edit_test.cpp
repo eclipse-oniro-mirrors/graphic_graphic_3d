@@ -120,6 +120,7 @@ TEST(GsEditActionTypeTest, AllActionTypesAreDistinctAndCounted)
         static_cast<uint32_t>(GsEditActionType::Transform),
         static_cast<uint32_t>(GsEditActionType::ColorSelection),
         static_cast<uint32_t>(GsEditActionType::FloaterRemoval),
+        static_cast<uint32_t>(GsEditActionType::FloaterRemovalRemove),
     };
     // All values are unique
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
@@ -128,7 +129,7 @@ TEST(GsEditActionTypeTest, AllActionTypesAreDistinctAndCounted)
         }
     }
     // NumActions sentinel equals the count of real actions
-    EXPECT_EQ(static_cast<uint32_t>(GsEditActionType::NumActions), 11u);
+    EXPECT_EQ(static_cast<uint32_t>(GsEditActionType::NumActions), 12u);
 }
 
 // ============================================================================
