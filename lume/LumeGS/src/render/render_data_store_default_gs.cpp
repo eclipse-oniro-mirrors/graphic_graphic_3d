@@ -839,7 +839,8 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
 
     // reference viewport size
     const Math::Vec2 viewportRef(1920.0f, 1027.0f);
-    const float viewDiagonalRef = Math::Magnitude(Math::Vec2(viewportRef.x, viewportRef.y));
+    const float viewDiagonalRef =
+        Math::Magnitude(Math::Vec2(viewportRef.x, viewportRef.y));
 
     const uint32_t numThreads = Math::clamp(threadPool->GetNumberOfThreads() - 1u, 1u, 16u);
 
@@ -857,6 +858,9 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
         float gsAverageRadius;
         float lodBias;
         float radiusScalingFactor;
+
+        float levelMinDepth;
+        float levelMaxDepth;
     };
 
     BASE_NS::vector<GsPrimitiveWorkUnit> workUnits;
@@ -886,17 +890,21 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
                 const uint32_t endIdx = Math::min(startIdx + chunkSize, prim.numGs1);
 
                 workUnits.push_back({ &prim, startIdx, endIdx, startOffset, offsetLod1, viewWorld, projViewWorld,
-                    cameraPos, cameraViewDir, gsAverageRadius, lodBias, radiusScalingFactor });
+                    cameraPos, cameraViewDir, gsAverageRadius, lodBias, radiusScalingFactor, 0.0f, 0.0f });
                 startIdx += chunkSize;
             }
         } else {
+            float levelMinDepth = prim.lodMinDepth;
+            float levelMaxDepth = prim.lodMaxDepth;
+
             const uint32_t numChunks = (prim.numGs + chunkSize - 1) / chunkSize;
             uint32_t startIdx = 0u;
             for (uint32_t chunk = 0; chunk < numChunks; chunk++) {
                 const uint32_t endIdx = Math::min(startIdx + chunkSize, static_cast<uint32_t>(prim.numGs));
 
-                workUnits.push_back(
-                    { &prim, startIdx, endIdx, startOffset, 0, viewWorld, projViewWorld, {}, {}, 0.0f, 0.0f, 0.0f });
+                workUnits.push_back({
+                    &prim, startIdx, endIdx, startOffset, 0, viewWorld, projViewWorld, {}, {},
+                        0.0f, 0.0f, 0.0f, levelMinDepth, levelMaxDepth });
                 startIdx += chunkSize;
             }
         }
@@ -929,7 +937,7 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
     // process all work units in parallel
     for (uint32_t tt = 0; tt < numThreads; tt++) {
         auto task = CreateFunctionTask([&nextWorkUnit, &threadData, &positions, &maxScales, &workUnits, frustumScale,
-                                           totalWorkUnits, viewDiagonalRef, fov, cullingThreshold, tt, gsOptFlag]() {
+                                        totalWorkUnits, viewDiagonalRef, fov, cullingThreshold, tt, gsOptFlag]() {
             auto& localData = threadData[tt];
 
             while (true) {
@@ -1041,6 +1049,11 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
                             continue;
                         }
 
+                        const float distance = Math::Magnitude(Math::Vec3(work.vp * point));
+                        if (distance < work.levelMinDepth || distance >= work.levelMaxDepth) {
+                            continue;
+                        }
+
                         if (cullingThreshold > 0.0f) {
                             const Math::Vec3 gsSceneDistance = prim->aabbMax - prim->aabbMin;
                             const float importModifier = gsSceneDistance.x + gsSceneDistance.y + gsSceneDistance.z;
@@ -1055,6 +1068,7 @@ void RenderDataStoreDefaultGS::ExecuteGaussianSortCpuTask(GsRenderData* renderDa
                                 continue;
                             }
                         }
+                        
                         auto sortFlag = -ndc.z / ndc.w;
                         if (gsOptFlag != 0) {
                             sortFlag *= -1;

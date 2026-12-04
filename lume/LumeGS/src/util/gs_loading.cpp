@@ -462,8 +462,122 @@ void GS::RemoveGsRenderTargets(
     mcm->Destroy(targetEntity);
 }
 
+// Extracts the encoded GS payload of a non-LOD model (no defaultLevel) from the single "0" data stream.
+// Fills primitiveMetas, decVersion, numGaussians, encodedData and primitive.shDegree on success.
+static bool ExtractSingleLevelGsData(const std::shared_ptr<SpatialCodecDemuxer>& demuxer,
+    std::vector<std::shared_ptr<const SpatialMeta>>& primitiveMetas, std::string& decVersion,
+    uint32_t& numGaussians, std::shared_ptr<const std::vector<uint8_t>>& encodedData,
+    GS::GsPrimitive& primitive)
+{
+    CORE_LOG_I("NOT LOD model : Do not have defaultLevel");
+    std::shared_ptr<const SpatialBuffer> buffer;
+    auto dataDesc = SpatialCodecFactory::CreateMeta(SpatialTag::UWAGS);
+    if (!dataDesc) {
+        CORE_LOG_E("Failed to create SpatialMeta dataDesc");
+        return false;
+    }
+    auto ret = demuxer->GetData("0", *dataDesc, buffer);
+    if (ret != SpatialErrorCode::SUCCESS) {
+        CORE_LOG_E("Failed to extract glTF stream data!");
+        return false;
+    }
+
+    // get glb meta information
+    ret = demuxer->GetMeta(SpatialTag::BASIC_INFO, primitiveMetas);
+    if (ret != SpatialErrorCode::SUCCESS) {
+        CORE_LOG_E("Failed to get metadata, error code: %d", static_cast<int>(ret));
+        return false;
+    }
+    // get codec version through extension name
+    if (!primitiveMetas.empty()) {
+        numGaussians = primitiveMetas[0]->GetMetaAs<uint32_t>(SpatialTag::GS_POINTS_NUM).value_or(0);
+        primitive.shDegree = primitiveMetas[0]->GetMetaAs<uint32_t>(SpatialTag::SH_DEGREE).value_or(0);
+        decVersion = std::get<std::string>(primitiveMetas[0]->
+            GetMeta(SpatialTag::COMPRESSION_EXTENSION_NAME).value_or("None"));
+    } else {
+        CORE_LOG_E("Get metadata failed");
+        return false;
+    }
+    ret = buffer->GetBinaryData(encodedData);
+    if (ret != SpatialErrorCode::SUCCESS || !encodedData) {
+        CORE_LOG_E("Error: Failed to get binary data from buffer");
+        return false;
+    }
+    return true;
+}
+
+// Extracts the encoded GS payload of the requested LOD level.
+// Fills decVersion, numGaussians, encodedData and the primitive LOD fields on success.
+static bool ExtractLodGsData(const std::shared_ptr<SpatialCodecDemuxer>& demuxer,
+    const std::vector<std::shared_ptr<const SpatialMeta>>& basicInfoMetas, const uint32_t targetLodLevel,
+    std::string& decVersion, uint32_t& numGaussians, std::shared_ptr<const std::vector<uint8_t>>& encodedData,
+    GS::GsPrimitive& primitive)
+{
+    const uint32_t containerSubModelCount = static_cast<uint32_t>(basicInfoMetas.size());
+    primitive.subModelCount = containerSubModelCount ? containerSubModelCount : 1u;
+    CORE_LOG_I("subModelCount: %u", primitive.subModelCount);
+
+    if (targetLodLevel >= containerSubModelCount || targetLodLevel >= GS_MAX_NUM_GS_OBJECTS) {
+        CORE_LOG_E("targetLodLevel overflow");
+        return false;
+    }
+
+    numGaussians = basicInfoMetas[targetLodLevel]->GetMetaAs<uint32_t>(SpatialTag::GS_POINTS_NUM).value_or(0);
+    primitive.shDegree = basicInfoMetas[targetLodLevel]->GetMetaAs<uint32_t>(SpatialTag::SH_DEGREE).value_or(0);
+    decVersion = std::get<std::string>(basicInfoMetas[targetLodLevel]->
+        GetMeta(SpatialTag::COMPRESSION_EXTENSION_NAME).value_or("None"));
+
+    auto minDistance = basicInfoMetas[targetLodLevel]->GetMetaAs<float>(SpatialTag::MIN);
+    auto maxDistance = basicInfoMetas[targetLodLevel]->GetMetaAs<float>(SpatialTag::MAX);
+    if (minDistance.has_value() && maxDistance.has_value()) {
+        CORE_LOG_I("minDistance= %f, maxDistance= %f", minDistance.value(), maxDistance.value());
+        if (minDistance.value() >= 0.0f && maxDistance.value() >= 0.0f) {
+            primitive.lodMinDepth = minDistance.value();
+            primitive.lodMaxDepth = maxDistance.value();
+            primitive.isPreDefinedScale = true;
+        }
+    }
+
+    auto levelDesc = SpatialCodecFactory::CreateMeta(SpatialTag::UWAGS);
+    if (!levelDesc) {
+        CORE_LOG_E("Failed to create SpatialMeta levelDesc");
+        return false;
+    }
+    levelDesc->AddMeta(SpatialTag::LEVEL, targetLodLevel);
+    std::shared_ptr<const SpatialBuffer> levelBuffer;
+    auto ret = demuxer->GetData(SpatialTag::BASIC_INFO, *levelDesc, levelBuffer);
+    if (ret != SpatialErrorCode::SUCCESS || !levelBuffer) {
+        CORE_LOG_E("Failed to get LOD data of level %u", targetLodLevel);
+        return false;
+    }
+    ret = levelBuffer->GetBinaryData(encodedData);
+    if (ret != SpatialErrorCode::SUCCESS || !encodedData) {
+        CORE_LOG_E("Failed to get binary data of LOD level %u", targetLodLevel);
+        return false;
+    }
+    primitive.isLod = true;
+    return true;
+}
+
+// Extracts the encoded GS payload and related meta info from the demuxer.
+// Dispatches to the single-level (non-LOD) or LOD extraction based on defaultLevel.
+static bool ExtractEncodedGsData(const std::shared_ptr<SpatialCodecDemuxer>& demuxer,
+    const std::vector<std::shared_ptr<const SpatialMeta>>& basicInfoMetas,
+    const std::optional<uint32_t>& defaultLevel, const uint32_t targetLodLevel,
+    std::vector<std::shared_ptr<const SpatialMeta>>& primitiveMetas, std::string& decVersion,
+    uint32_t& numGaussians, std::shared_ptr<const std::vector<uint8_t>>& encodedData,
+    GS::GsPrimitive& primitive)
+{
+    if (!defaultLevel.has_value()) {
+        return ExtractSingleLevelGsData(demuxer, primitiveMetas, decVersion, numGaussians, encodedData, primitive);
+    }
+    primitiveMetas = basicInfoMetas;
+    return ExtractLodGsData(demuxer, basicInfoMetas, targetLodLevel, decVersion, numGaussians, encodedData,
+        primitive);
+}
+
 GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRenderData* renderData, GsComponent& dfc,
-    Entity splatEntity, const GS::GsLoadContext loadCtx)
+    Entity splatEntity, const GS::GsLoadContext loadCtx, const uint32_t targetLodLevel)
 {
     if (!loadCtx.renderContext_ || !loadCtx.dataStoreGs_ || !loadCtx.threadPool_ || !loadCtx.dsStaging_ ||
         !renderData || !loadCtx.shuttingDown_) {
@@ -735,43 +849,18 @@ GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRender
                 primitive.isValid = false;
                 return primitive;
             }
-
-            std::shared_ptr<const SpatialBuffer> buffer;
-            auto dataDesc = SpatialCodecFactory::CreateMeta(SpatialTag::UWAGS);
-            if (!dataDesc) {
-                CORE_LOG_E("Failed to create SpatialMeta dataDesc");
-                primitive.isValid = false;
-                return primitive;
-            }
-            ret = demuxer->GetData("0", *dataDesc, buffer);
-            if (ret != SpatialErrorCode::SUCCESS) {
-                CORE_LOG_E("Failed to extract glTF stream data!");
+            
+            std::vector<std::shared_ptr<const SpatialMeta>> basicInfoMetas;
+            ret = demuxer->GetMeta(SpatialTag::BASIC_INFO, basicInfoMetas);
+            if (ret != SpatialErrorCode::SUCCESS || basicInfoMetas.empty() || basicInfoMetas[0] == nullptr) {
+                CORE_LOG_E("Failed to get basicInfoMetas!");
                 primitive.isValid = false;
                 return primitive;
             }
 
-
-            // get glb meta information
-            ret = demuxer->GetMeta(SpatialTag::BASIC_INFO, primitiveMetas);
-            if (ret != SpatialErrorCode::SUCCESS) {
-                CORE_LOG_E("Failed to get metadata, error code: %d", static_cast<int>(ret));
-                primitive.isValid = false;
-                return primitive;
-            }
-            // get codec version through extension name
-            if (!primitiveMetas.empty()) {
-                numGaussians = primitiveMetas[0]->GetMetaAs<uint32_t>(SpatialTag::GS_POINTS_NUM).value_or(0);
-                primitive.shDegree = primitiveMetas[0]->GetMetaAs<uint32_t>(SpatialTag::SH_DEGREE).value_or(0);
-                decVersion = std::get<std::string>(primitiveMetas[0]->
-                    GetMeta(SpatialTag::COMPRESSION_EXTENSION_NAME).value_or("None"));
-            } else {
-                CORE_LOG_E("Get metadata failed");
-                primitive.isValid = false;
-                return primitive;
-            }
-            ret = buffer->GetBinaryData(encodedData);
-            if (ret != SpatialErrorCode::SUCCESS || !encodedData) {
-                CORE_LOG_E("Error: Failed to get binary data from buffer");
+            auto defaultLevel = basicInfoMetas[0]->GetMetaAs<uint32_t>(SpatialTag::DEFAULT_LEVEL);
+            if (!ExtractEncodedGsData(demuxer, basicInfoMetas, defaultLevel, targetLodLevel, primitiveMetas,
+                decVersion, numGaussians, encodedData, primitive)) {
                 primitive.isValid = false;
                 return primitive;
             }
@@ -797,6 +886,11 @@ GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRender
                 primitive.isValid = false;
                 return primitive;
             }
+            if (isCompressedGs && success && defaultLevel.has_value()) {
+                numGaussians =
+                    basicInfoMetas[targetLodLevel]->GetMetaAs<uint32_t>(SpatialTag::GS_POINTS_NUM).value_or(0);
+            }
+            CORE_LOG_I("numGaussians: %u", numGaussians);
         }
     }
 
@@ -1925,7 +2019,8 @@ void GS::CreateGsRenderDataBuffers(GS::GsRenderData* renderData, const size_t to
     (*loadCtx.multiGsBufferIndexCounter)++;
 }
 
-GS::GsPrimitive GS::LoadGsPrimitive(GsComponent& dfc, Entity splatEntity, GS::GsLoadContext loadCtx)
+GS::GsPrimitive GS::LoadGsPrimitive(GsComponent& dfc, Entity splatEntity, GS::GsLoadContext loadCtx,
+    uint32_t targetLodLevel)
 {
     if (!loadCtx.dataStoreGs_ || !loadCtx.renderContext_ || !loadCtx.wmcm_ || !loadCtx.tempRenderData) {
         return {};
@@ -1942,7 +2037,7 @@ GS::GsPrimitive GS::LoadGsPrimitive(GsComponent& dfc, Entity splatEntity, GS::Gs
 
     GS::GsRenderData* renderData = loadCtx.tempRenderData;
 
-    GsPrimitive prim = LoadGaussianData(dfc.gsPath, renderData, dfc, splatEntity, loadCtx);
+    GsPrimitive prim = LoadGaussianData(dfc.gsPath, renderData, dfc, splatEntity, loadCtx, targetLodLevel);
     prim.splatEntity = splatEntity;
 
     if (!prim.isValid) {
@@ -1955,36 +2050,32 @@ GS::GsPrimitive GS::LoadGsPrimitive(GsComponent& dfc, Entity splatEntity, GS::Gs
     }
 
     // set animation data
-    {
-        const auto loadEndTime = std::chrono::high_resolution_clock::now();
+    const auto loadEndTime = std::chrono::high_resolution_clock::now();
 
-        const CORE_NS::EngineTime timeSinceStart = loadCtx.renderContext_->GetEngine().GetEngineTime();
-        const float timeSinceStartSeconds =
-            static_cast<float>(timeSinceStart.totalTimeUs) / 1000000.0f; // micros to seconds
+    // micros to seconds
+    const float timeSinceStartSeconds =
+        static_cast<float>(loadCtx.renderContext_->GetEngine().GetEngineTime().totalTimeUs) / 1000000.0f;
 
-        GsAnimationFadeProperties animationProperties;
-        animationProperties.fadeSpeed = dfc.fadeSpeed;
-        animationProperties.useFadeAnimation = dfc.useFadeAnimation && (animationProperties.fadeSpeed > 0.0f);
-        animationProperties.fadeWaitOffset =
-            static_cast<float>(std::chrono::duration_cast<std::chrono::seconds>(loadEndTime - loadBeginTime).count()) +
-            timeSinceStartSeconds + dfc.fadeWaitOffset;
-        animationProperties.timeToFadeFullPoints = dfc.timeToFadeFullPoints;
+    GsAnimationFadeProperties animationProperties;
+    animationProperties.fadeSpeed = dfc.fadeSpeed;
+    animationProperties.useFadeAnimation = dfc.useFadeAnimation && (animationProperties.fadeSpeed > 0.0f);
+    animationProperties.fadeWaitOffset =
+        static_cast<float>(std::chrono::duration_cast<std::chrono::seconds>(loadEndTime - loadBeginTime).count()) +
+        timeSinceStartSeconds + dfc.fadeWaitOffset;
+    animationProperties.timeToFadeFullPoints = dfc.timeToFadeFullPoints;
 
-        animationProperties.fadeStartPosition = dfc.fadeInStartPosition;
-        animationProperties.fadeDistanceOffset = 0.0;
+    animationProperties.fadeStartPosition = dfc.fadeInStartPosition;
+    animationProperties.fadeDistanceOffset = 0.0;
 
-        prim.animationFadeProperties = animationProperties;
-    }
+    prim.animationFadeProperties = animationProperties;
 
     // set crop-box data
-    {
-        GsCropBoxProperties cropProp;
-        cropProp.aabbMin = dfc.cropBoxAABBMin;
-        cropProp.aabbMax = dfc.cropBoxAABBMax;
-        cropProp.useCropBox = dfc.gsUseCropBox;
+    GsCropBoxProperties cropProp;
+    cropProp.aabbMin = dfc.cropBoxAABBMin;
+    cropProp.aabbMax = dfc.cropBoxAABBMax;
+    cropProp.useCropBox = dfc.gsUseCropBox;
 
-        prim.cropBoxProperties = cropProp;
-    }
+    prim.cropBoxProperties = cropProp;
 
 #ifndef GS_USE_CROPBOX
     if (dfc.gsUseCropBox) {

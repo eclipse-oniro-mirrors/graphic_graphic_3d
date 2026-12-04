@@ -2125,7 +2125,10 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
                            (tiledMode && mergedPrecomputeInProgress_) || jitterWorkRemaining || sceneAnimationActive ||
                            dynamicRenderingActive || editorActive || tiledWaitingForTiles ||
                            dataStore_->GetPhysicsSimulationEnabled();
-    dataStore_->SetDirtyForGsModel(0u, keepDirty);
+    // set dirty for all prims
+    for (size_t primIdx = 0; primIdx < primitives.size(); ++primIdx) {
+        dataStore_->SetDirtyForGsModel(static_cast<uint32_t>(primIdx), keepDirty);
+    }
 
     frameIdx_++;
     cameraViewMatrixPrev_ = cameraViewMatrix_;

@@ -121,6 +121,32 @@ struct GsCropBoxProperties {
     bool cropBoxChanged { true };
 };
 
+constexpr float GS_LOD0_MIN_DEPTH { 0.0f }; // the finest level starts from 0m
+constexpr float GS_LOD1_MIN_DEPTH { 4.0f }; // the 2nd level starts from 4m
+constexpr float GS_LOD2_MIN_DEPTH { 20.0f }; // the 3rd level starts from 20m
+constexpr float GS_LOD3_MIN_DEPTH { 50.0f }; // the coarsest level starts from 50m
+
+constexpr size_t LOD_LEVEL_0 { 0 }; // lod level 0
+constexpr size_t LOD_LEVEL_1 { 1 }; // lod level 1
+constexpr size_t LOD_LEVEL_2 { 2 }; // lod level 2
+constexpr size_t LOD_LEVEL_3 { 3 }; // lod level 3
+
+static float GetMinDepthLOD(const size_t level)
+{
+    switch (level) {
+        case LOD_LEVEL_0:
+            return GS_LOD0_MIN_DEPTH;
+        case LOD_LEVEL_1:
+            return GS_LOD1_MIN_DEPTH;
+        case LOD_LEVEL_2:
+            return GS_LOD2_MIN_DEPTH;
+        case LOD_LEVEL_3:
+            return GS_LOD3_MIN_DEPTH;
+        default:
+            return GS_LOD3_MIN_DEPTH;
+    }
+}
+
 struct GsPrimitive {
     CORE_NS::Entity splatEntity;
 
@@ -143,6 +169,9 @@ struct GsPrimitive {
     bool isDirty { true };
     BASE_NS::string gsPath { "" };
 
+    // LOD model num
+    uint32_t subModelCount { 1u };
+
     BASE_NS::Math::Vec3 aabbMin { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max() };
     BASE_NS::Math::Vec3 aabbMax { std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
@@ -162,6 +191,11 @@ struct GsPrimitive {
     bool enabled { true };
     bool prevEnabled { true };
     bool computeLods { true };
+
+    bool isLod { false };
+    bool isPreDefinedScale { false };
+    float lodMinDepth { 0.0f };
+    float lodMaxDepth { std::numeric_limits<float>::infinity() };
 
     uint32_t shDegree { 3u };
 

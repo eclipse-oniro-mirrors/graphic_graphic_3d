@@ -81,6 +81,8 @@ enum class SpatialErrorCode {
     ERROR_DEMUXER_VIEWING_TARGET,
     ERROR_DEMUXER_VIEWING_BOX,
     ERROR_DEMUXER_UNKOWN_VERSION,
+    ERROR_DEMUXER_LOD_EXTENSION = 0x870, // UWA_lod extension missing or invalid
+    ERROR_DEMUXER_LOD_LEVEL_INVALID,     // requested LOD level out of range
 
     // decoder
     DECODER_ERROR = 0x1000,
