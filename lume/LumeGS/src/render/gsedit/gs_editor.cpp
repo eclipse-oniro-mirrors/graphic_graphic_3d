@@ -433,6 +433,10 @@ void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExec
     const GsEditAction& action, GsRenderData* renderData, const uint32_t actionIndex, const uint32_t modifyingPassIdx,
     const bool isSelectionAction)
 {
+    if (!executor) {
+        CORE_LOG_E("GsEditor::ExecuteAction: executor was null!");
+        return;
+    }
     if (!renderData) {
         CORE_LOG_E("GsEditor::ExecuteAction: renderData is nullptr!");
         return;
@@ -445,11 +449,6 @@ void GsEditor::ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExec
         // Ensure indirect dispatch params are visible before DispatchIndirect reads them
         cmdList.CustomMemoryBarrier(COMPUTE_WRITE, COMPUTE_READ);
         cmdList.AddCustomBarrierPoint();
-    }
-
-    if (!executor) {
-        CORE_LOG_E("GsEditor::ExecuteAction: executor was null!");
-        return;
     }
 
     // execution context
