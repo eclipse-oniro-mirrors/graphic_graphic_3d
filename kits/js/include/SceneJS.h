@@ -18,7 +18,6 @@
 #include <meta/api/threading/mutex.h>
 #include <meta/interface/animation/intf_animation.h>
 #include <meta/interface/intf_object.h>
-#include <scene/interface/intf_light.h>
 #include <scene/interface/intf_mesh.h>
 #include <scene/interface/intf_scene.h>
 #include <scene/interface/intf_scene_manager.h>
@@ -53,12 +52,12 @@ public:
     void StrongDisposeHook(uintptr_t token, NapiApi::Object);
     void ReleaseStrongDispose(uintptr_t token);
 
-    bool CanEnableLight();
+    bool CanEnableLight(const SCENE_NS::INode::Ptr& node);
 private:
     // Helpers
     static void FlushScenes();
     // Counts enabled lights in the whole scene tree (all sources). For the light count limit.
-    uint32_t CountEnabledLights();
+    uint32_t CountEnabledCreatedLights();
     napi_value Dispose(NapiApi::FunctionContext<>& ctx);
     void DisposeNative() override;
     void Finalize(napi_env env) override;
@@ -124,6 +123,7 @@ private:
     BASE_NS::string rootPath_;
     BASE_NS::string rootName_;
     uint32_t pendingLightCreations_ = 0;
+    BASE_NS::vector<SCENE_NS::INode::WeakPtr> createdLights_;
     NapiApi::StrongRef renderConfiguration_;
 
 public:

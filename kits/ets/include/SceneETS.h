@@ -29,6 +29,7 @@
 
 #include "scene_adapter/intf_scene_adapter.h"
 
+#include <base/containers/vector.h>
 #include "AnimationETS.h"
 #include "CameraETS.h"
 #include "EffectETS.h"
@@ -121,7 +122,8 @@ private:
     static SCENE_NS::ISceneManager::Ptr CreateSceneManager(BASE_NS::string_view uri);
     static BASE_NS::string_view ExtractPathToProject(BASE_NS::string_view uri);
 
-    uint32_t CountEnabledLights();
+    uint32_t CountEnabledCreatedLights();
+    BASE_NS::vector<SCENE_NS::ILight::WeakPtr> createdLights_;
 
 private:
     void ResetAnimations();

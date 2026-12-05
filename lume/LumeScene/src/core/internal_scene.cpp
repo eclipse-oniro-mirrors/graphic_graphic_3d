@@ -1084,20 +1084,6 @@ BASE_NS::vector<ICamera::Ptr> InternalScene::GetCameras() const
     return ret;
 }
 
-BASE_NS::vector<ILight::Ptr> InternalScene::GetLights() const
-{
-    BASE_NS::vector<ILight::Ptr> ret;
-
-    for (CORE_NS::IComponentManager::ComponentId i = 0; i != ecs_->lightComponentManager->GetComponentCount(); ++i) {
-        const auto entity = ecs_->lightComponentManager->GetEntity(i);
-        if (auto l = interface_pointer_cast<ILight>(FindNode(entity, ClassId::LightNode))) {
-            ret.push_back(BASE_NS::move(l));
-        }
-    }
-
-    return ret;
-}
-
 BASE_NS::vector<META_NS::IAnimation::Ptr> InternalScene::GetAnimations() const
 {
     auto context = GetContext();
