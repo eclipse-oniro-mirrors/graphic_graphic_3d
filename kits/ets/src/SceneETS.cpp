@@ -41,6 +41,8 @@
 #include "3d_widget_adapter_log.h"
 #include "scene_adapter/scene_adapter.h"
 
+#include <algorithm>
+
 // LEGACY COMPATIBILITY start
 #include <scene/ext/intf_ecs_context.h>
 #include <scene/ext/intf_ecs_object.h>
@@ -412,20 +414,20 @@ InvokeReturn<std::shared_ptr<CameraETS>> SceneETS::CreateCamera(const std::strin
 
 bool SceneETS::CanEnableLight()
 {
-    return CountEnabledLights() < MAX_ENABLED_LIGHT_COUNT;
+    return CountEnabledCreatedLights() < MAX_ENABLED_LIGHT_COUNT;
 }
 
-uint32_t SceneETS::CountEnabledLights()
+uint32_t SceneETS::CountEnabledCreatedLights()
 {
-    if (!scene_) {
-        return 0;
-    }
+    createdLights_.erase(std::remove_if(createdLights_.begin(),
+                            createdLights_.end(),
+                            [](const SCENE_NS::ILight::WeakPtr& light) { return light.lock() == nullptr; }),
+        createdLights_.end());
     uint32_t enabledcount = 0;
-    for (auto&& light : scene_->GetLights().GetResult()) {
-        if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
-            if (node->Enabled()->GetValue()) {
-                ++enabledcount;
-            }
+    for (const auto& weakLight : createdLights_) {
+        const auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight);
+        if (node && node->Enabled()->GetValue()) {
+            ++enabledcount;
         }
     }
     return enabledcount;
@@ -437,15 +439,15 @@ InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
         return InvokeReturn<std::shared_ptr<LightETS>>(nullptr, "Invalid scene");
     }
 
-    if (CountEnabledLights() >= MAX_ENABLED_LIGHT_COUNT) {
+    if (!CanEnableLight()) {
         WIDGET_LOGE("Light creation rejected: enabled light count reaches the limit (%u)",
             static_cast<unsigned>(MAX_ENABLED_LIGHT_COUNT));
-        return InvokeReturn<std::shared_ptr<LightETS>>(
-            nullptr, "Light creation rejected: too many enabled lights");
+        return InvokeReturn(std::make_shared<LightETS>(nullptr, lightType, name, path, shared_from_this()));
     }
 
     if (auto nativeLight = interface_pointer_cast<SCENE_NS::ILight>(
             scene_->CreateNode(path.c_str(), SCENE_NS::ClassId::LightNode).GetResult())) {
+        createdLights_.push_back(nativeLight);
         return InvokeReturn(std::make_shared<LightETS>(nativeLight, lightType, name, path, shared_from_this()));
     } else {
         return InvokeReturn<std::shared_ptr<LightETS>>(nullptr, "Light creation failed");

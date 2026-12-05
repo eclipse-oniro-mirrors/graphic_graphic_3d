@@ -33,6 +33,7 @@
 #include "pixel_map_napi.h"
 #include <meta/api/deferred_callback.h>
 #include <scene_adapter/scene_adapter.h>
+#include <algorithm>
 static constexpr BASE_NS::Uid IO_QUEUE{"be88e9a0-9cd8-45ab-be48-937953dc258f"};
 static constexpr size_t MAX_LOAD_ARG_COUNT{2};
 static constexpr size_t SNAPSHOT_ARG_COUNT{2};
@@ -40,6 +41,7 @@ static constexpr size_t SNAPSHOT_ARG_COUNT{2};
 #include <meta/api/make_callback.h>
 #include <meta/interface/animation/intf_animation.h>
 #include <meta/interface/intf_object_context.h>
+#include <meta/interface/intf_object_registry.h>
 #include <meta/interface/intf_task_queue.h>
 #include <meta/interface/intf_task_queue_registry.h>
 #include <meta/interface/property/construct_property.h>
@@ -361,9 +363,7 @@ napi_value SceneJS::CreateNode(
     }
     auto sceneNodeParameters = ctx.Arg<0>();
 
-    auto convertToJs = [promise,
-                           jsClassName = BASE_NS::string{jsClassName},
-                           sceneRef = NapiApi::StrongRef{ctx.This()},
+    auto convertToJs = [promise, jsClassName = BASE_NS::string{jsClassName}, sceneRef = NapiApi::StrongRef{ctx.This()},
                            paramRef = NapiApi::StrongRef{sceneNodeParameters}](SCENE_NS::INode::Ptr node) mutable {
         const auto env = sceneRef.GetEnv();
         napi_value args[] = {sceneRef.GetValue(), paramRef.GetValue()};
@@ -377,20 +377,25 @@ napi_value SceneJS::CreateNode(
     const auto nodePath = ExtractNodePath(sceneNodeParameters);
     const auto jsQ = META_NS::GetTaskQueueRegistry().GetTaskQueue(JS_THREAD_DEP);
     if (classId == SCENE_NS::ClassId::LightNode) {
-        if (CountEnabledLights() + pendingLightCreations_ >= MAX_ENABLED_LIGHT_COUNT) {
-            WIDGET_LOGE("Light creation rejected: enabled light count reaches the limit (%u)",
+        if (CountEnabledCreatedLights() + pendingLightCreations_ >= MAX_ENABLED_LIGHT_COUNT) {
+            LOG_E("Light creation rejected: enabled light count reaches the limit (%u)",
                 static_cast<unsigned>(MAX_ENABLED_LIGHT_COUNT));
-            return promise.Reject("Light creation rejected: too many enabled lights");
+            const auto unboundLight = META_NS::GetObjectRegistry().Create(META_NS::ClassId::Object);
+            napi_value args[] = {ctx.This().ToNapiValue(), sceneNodeParameters.ToNapiValue()};
+            const auto result = CreateFromNativeInstance(env, BASE_NS::string{jsClassName}, unboundLight, PtrType::STRONG, args);
+            return promise.Resolve(result.ToNapiValue());
         }
         ++pendingLightCreations_;
-        auto trackLight = [this](SCENE_NS::INode::Ptr node) {
+        auto convertToJsLight = [this, convertToJs = BASE_NS::move(convertToJs)](SCENE_NS::INode::Ptr node) mutable {
             if (pendingLightCreations_ > 0) {
                 --pendingLightCreations_;
             }
-            return node;
+            if (node) {
+                createdLights_.push_back(node);
+            }
+            convertToJs(BASE_NS::move(node));
         };
-        scene->CreateNode(nodePath, classId).Then(BASE_NS::move(trackLight), jsQ).Then(
-            BASE_NS::move(convertToJs), jsQ);
+        scene->CreateNode(nodePath, classId).Then(BASE_NS::move(convertToJsLight), jsQ);
     } else {
         scene->CreateNode(nodePath, classId).Then(BASE_NS::move(convertToJs), jsQ);
     }
@@ -732,23 +737,31 @@ void SceneJS::ApplyCameraParameters(NapiApi::Object& params, NapiApi::Object& ca
     }
 }
 
-bool SceneJS::CanEnableLight()
+bool SceneJS::CanEnableLight(const SCENE_NS::INode::Ptr& node)
 {
-    return CountEnabledLights() + pendingLightCreations_ < MAX_ENABLED_LIGHT_COUNT;
+    bool isCreatedLight = false;
+    for (const auto& weakLight : createdLights_) {
+        if (weakLight.lock() == node) {
+            isCreatedLight = true;
+            break;
+        }
+    }
+    if (!isCreatedLight) {
+        return true;
+    }
+    return CountEnabledCreatedLights() < MAX_ENABLED_LIGHT_COUNT;
 }
 
-uint32_t SceneJS::CountEnabledLights()
+uint32_t SceneJS::CountEnabledCreatedLights()
 {
-    auto scene = interface_cast<SCENE_NS::IScene>(GetNativeObject());
-    if (!scene) {
-        return 0;
-    }
+    createdLights_.erase(std::remove_if(createdLights_.begin(), createdLights_.end(),
+                            [](const SCENE_NS::INode::WeakPtr& light) { return light.lock() == nullptr;}),
+                            createdLights_.end());
     uint32_t enabledcount = 0;
-    for (auto&& light : scene->GetLights().GetResult()) {
-        if (auto node = interface_pointer_cast<SCENE_NS::INode>(light)) {
-            if (node->Enabled()->GetValue()) {
-                ++enabledcount;
-            }
+    for (const auto& weakLight : createdLights_) {
+        const auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight);
+        if (node && node->Enabled()->GetValue()) {
+            ++enabledcount;
         }
     }
     return enabledcount;
