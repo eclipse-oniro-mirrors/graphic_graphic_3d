@@ -417,21 +417,22 @@ bool SceneETS::CanEnableLight()
     return CountEnabledCreatedLights() < MAX_ENABLED_LIGHT_COUNT;
 }
 
-uint32_t SceneETS::CountEnabledCreatedLights()
+uint32_t SceneJS::CountEnabledCreatedLights()
 {
-    createdLights_.erase(std::remove_if(createdLights_.begin(),
-        createdLights_.end(),
-        [](const SCENE_NS::ILight::WeakPtr& light) { return light.lock() == nullptr; }),
-        createdLights_.end());
     uint32_t enabledcount = 0;
-    for (const auto& weakLight : createdLights_) {
-        const auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight);
-        if (node && node->Enabled()->GetValue()) {
-            ++enabledcount;
+    for (auto it = createdLights_.begin(); it != createdLights_.end();) {
+        if (const auto node = interface_pointer_cast<SCENE_NS::INode>(it->lock())) {
+            if (node->Enabled()->GetValue()) {
+                ++enabledcount;
+            }
         }
+        ++it;
+    } else {
+        it = createdLights_.erase(it);
     }
     return enabledcount;
 }
+
 InvokeReturn<std::shared_ptr<LightETS>> SceneETS::CreateLight(
     const std::string& name, const std::string& path, LightETS::LightType lightType)
 {

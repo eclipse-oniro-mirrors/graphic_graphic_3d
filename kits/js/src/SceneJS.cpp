@@ -755,18 +755,20 @@ bool SceneJS::CanEnableLight(const SCENE_NS::INode::Ptr& node)
 
 uint32_t SceneJS::CountEnabledCreatedLights()
 {
-    createdLights_.erase(std::remove_if(createdLights_.begin(), createdLights_.end(),
-        [](const SCENE_NS::INode::WeakPtr& light) { return light.lock() == nullptr; }),
-        createdLights_.end());
     uint32_t enabledcount = 0;
-    for (const auto& weakLight : createdLights_) {
-        const auto node = interface_pointer_cast<SCENE_NS::INode>(weakLight);
-        if (node && node->Enabled()->GetValue()) {
-            ++enabledcount;
+    for (auto it = createdLights_.begin(); it != createdLights_.end();) {
+        if (const auto node = interface_pointer_cast<SCENE_NS::INode>(it->lock())) {
+            if (node->Enabled()->GetValue()) {
+                ++enabledcount;
+            }
         }
+        ++it;
+    } else {
+        it = createdLights_.erase(it);
     }
     return enabledcount;
 }
+
 napi_value SceneJS::CreateLight(NapiApi::FunctionContext<NapiApi::Object, uint32_t>& ctx)
 {
     LUME_TRACE_FUNC()
