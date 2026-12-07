@@ -425,10 +425,10 @@ uint32_t SceneJS::CountEnabledCreatedLights()
             if (node->Enabled()->GetValue()) {
                 ++enabledcount;
             }
+            ++it;
+        } else {
+            it = createdLights_.erase(it);
         }
-        ++it;
-    } else {
-        it = createdLights_.erase(it);
     }
     return enabledcount;
 }
