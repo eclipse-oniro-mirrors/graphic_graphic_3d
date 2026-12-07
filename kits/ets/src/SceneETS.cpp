@@ -417,7 +417,7 @@ bool SceneETS::CanEnableLight()
     return CountEnabledCreatedLights() < MAX_ENABLED_LIGHT_COUNT;
 }
 
-uint32_t SceneJS::CountEnabledCreatedLights()
+uint32_t SceneETS::CountEnabledCreatedLights()
 {
     uint32_t enabledcount = 0;
     for (auto it = createdLights_.begin(); it != createdLights_.end();) {
@@ -425,10 +425,10 @@ uint32_t SceneJS::CountEnabledCreatedLights()
             if (node->Enabled()->GetValue()) {
                 ++enabledcount;
             }
+            ++it;
+        } else {
+            it = createdLights_.erase(it);
         }
-        ++it;
-    } else {
-        it = createdLights_.erase(it);
     }
     return enabledcount;
 }
