@@ -26,28 +26,15 @@
 #include "TaiheErrorUtil.h"
 #include "scene_adapter/scene_adapter.h"
 
+#include <cmath>
+#include <limits>
+
 #include <meta/api/deferred_callback.h>
 #include <meta/interface/intf_task_queue_registry.h>
 
 namespace OHOS::Render3D::KITETS {
 
-SceneImpl::SceneImpl(const std::string& uriStr)
-{
-    sceneETS_ = std::make_shared<SceneETS>();
-    SceneETS::SceneLoadParams sceneLoadParams;
-    if (!sceneETS_->Load(uriStr, sceneLoadParams)) {
-        WIDGET_LOGE("ohos_lume loadScene fail");
-    }
-}
-
-SceneImpl::SceneImpl(const std::string &uriStr, ::SceneTH::SceneLoadParams params)
-{
-    sceneETS_ = std::make_shared<SceneETS>();
-    SceneETS::SceneLoadParams sceneLoadParams = ExtractSceneLoadParams(params);
-    if (!sceneETS_->Load(uriStr, sceneLoadParams)) {
-        WIDGET_LOGE("ohos_lume loadScene fail");
-    }
-}
+SceneImpl::SceneImpl(std::shared_ptr<SceneETS> sceneETS) : sceneETS_(std::move(sceneETS)) {}
 
 SceneImpl::SceneImpl(SCENE_NS::IScene::Ptr scene, std::shared_ptr<OHOS::Render3D::ISceneAdapter> sceneAdapter)
 {
@@ -274,8 +261,15 @@ void SceneImpl::setEnvironment(::SceneResources::weak::Environment env)
     if (uriStr.empty()) {
         uriStr = "scene://empty";
     }
-    ::SceneTH::Scene scene = taihe::make_holder<SceneImpl, ::SceneTH::Scene>(uriStr);
-    return scene;
+    auto sceneETS = std::make_shared<SceneETS>();
+    SceneETS::SceneLoadParams sceneLoadParams;
+    if (!sceneETS->Load(uriStr, sceneLoadParams)) {
+        WIDGET_LOGE("loadScene fail");
+        // The generated @promise wrapper converts the pending ANI error into a Promise rejection.
+        taihe::set_error("Scene creation failed");
+        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(nullptr, nullptr);
+    }
+    return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(sceneETS);
 }
 
 ::SceneTH::Scene loadSceneWithLoadParams(uintptr_t uri, ::SceneTH::SceneLoadParams const& params)
@@ -285,32 +279,40 @@ void SceneImpl::setEnvironment(::SceneResources::weak::Environment env)
         val = params.offset.value();
     }
 
-    std::string uriStr;
-    if (val < 0.0) {
-        WIDGET_LOGE("offset must not be negative");
-        uriStr.insert(0, "file://");
-        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(uriStr, params);
+    // INT64_MAX is not exactly representable as a double; on IEEE 754 it rounds to 2^63.
+    // Keep '>=': 2^63 itself is out of int64_t range. Validate the range before any cast,
+    // because converting an out-of-range or non-finite double to int64_t is UB.
+    constexpr double kInt64UpperBound = static_cast<double>(std::numeric_limits<int64_t>::max());
+
+    const char *validationError = nullptr;
+    if (!std::isfinite(val)) {
+        validationError = "offset must be a finite number";
+    } else if (val < 0.0) {
+        validationError = "offset must not be negative";
+    } else if (val >= kInt64UpperBound) {
+        validationError = "offset exceeds int64 range";
+    } else if (std::floor(val) != val) {
+        validationError = "offset must be an integer, got a float";
     }
 
-    if (val != static_cast<double>(static_cast<int64_t>(val))) {
-        WIDGET_LOGE("offset must be an integer, got a float");
-        uriStr.insert(0, "file://");
-        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(uriStr, params);
+    if (validationError != nullptr) {
+        WIDGET_LOGE("%s", validationError);
+        // The generated @promise wrapper converts the pending ANI error into a Promise rejection.
+        taihe::set_error(validationError);
+        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(nullptr, nullptr);
     }
 
-    if (val > static_cast<double>(std::numeric_limits<int64_t>::max())) {
-        WIDGET_LOGE("offset exceeds int64 range");
-        uriStr.insert(0, "file://");
-        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(uriStr, params);
-    }
-
-    uriStr = ExtractUri(uri);
+    std::string uriStr = ExtractUri(uri);
     if (uriStr.empty()) {
         uriStr = "scene://empty";
     }
-
-    ::SceneTH::Scene scene = taihe::make_holder<SceneImpl, ::SceneTH::Scene>(uriStr, params);
-    return scene;
+    auto sceneETS = std::make_shared<SceneETS>();
+    if (!sceneETS->Load(uriStr, ExtractSceneLoadParams(params))) {
+        WIDGET_LOGE("loadSceneWithLoadParams fail");
+        taihe::set_error("Scene creation failed");
+        return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(nullptr, nullptr);
+    }
+    return taihe::make_holder<SceneImpl, ::SceneTH::Scene>(sceneETS);
 }
 
 ::SceneNodes::VariousNodes SceneImpl::importNode(::taihe::string_view name, ::SceneNodes::weak::Node node,
