@@ -15,6 +15,9 @@
 
 #include "RenderContextJS.h"
 
+#include <cmath>
+#include <limits>
+
 #include <meta/interface/intf_metadata.h>
 #include <meta/interface/intf_object_context.h>
 #include <meta/interface/property/construct_property.h>
@@ -837,16 +840,21 @@ static const char* ParseSceneLoadParams(NapiApi::FunctionContext<>& ctx, napi_en
         double val = 0.0;
         napi_get_value_double(env, options.Get("offset"), &val);
 
+        // INT64_MAX is not exactly representable as a double; on IEEE 754 it rounds to 2^63.
+        // Keep '>=': 2^63 itself is out of int64_t range. Validate the range before any cast,
+        // because converting an out-of-range or non-finite double to int64_t is UB.
+        constexpr double kInt64UpperBound = static_cast<double>(std::numeric_limits<int64_t>::max());
+        if (!std::isfinite(val)) {
+            return "offset must be a finite number";
+        }
         if (val < 0.0) {
             return "offset must not be negative";
         }
-
-        if (val != static_cast<double>(static_cast<int64_t>(val))) {
-            return "offset must be an integer, got a float";
-        }
-
-        if (val > static_cast<double>(std::numeric_limits<int64_t>::max())) {
+        if (val >= kInt64UpperBound) {
             return "offset exceeds int64_t range";
+        }
+        if (std::floor(val) != val) {
+            return "offset must be an integer, got a float";
         }
 
         param.offset = static_cast<int64_t>(val);
