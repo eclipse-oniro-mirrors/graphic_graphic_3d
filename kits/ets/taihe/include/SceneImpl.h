@@ -45,9 +45,7 @@ private:
     std::optional<::taihe::array<::SceneResources::Animation>> animations_;
 
 public:
-    explicit SceneImpl(const std::string& uriStr);
-
-    SceneImpl(const std::string &uriStr, ::SceneTH::SceneLoadParams params);
+    explicit SceneImpl(std::shared_ptr<SceneETS> sceneETS);
 
     SceneImpl(SCENE_NS::IScene::Ptr scene, std::shared_ptr<OHOS::Render3D::ISceneAdapter> sceneAdapter);
 
