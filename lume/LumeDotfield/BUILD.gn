@@ -41,7 +41,12 @@ config("lume_dotfield_config") {
   }
 
   ldflags = [
-    "-Wl,--exclude-libs,ALL",
+    "-Wl,--exclude-libs=libunwind_llvm.a",
+    "-Wl,--exclude-libs=libc++_static.a",
+    "-Wl,--exclude-libs=libvpx_assembly_arm.a",
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
   ]
 
   cflags = [
@@ -233,6 +238,14 @@ ohos_shared_library("libPluginDotfield") {
   ]
 
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginDotfield.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libDotfield.a",
+    "-Wl,--exclude-libs=libsec_shared.z.so",
+  ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

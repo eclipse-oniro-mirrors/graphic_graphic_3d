@@ -29,7 +29,7 @@
 #include "SceneResourceETS.h"
 
 namespace OHOS::Render3D::KITETS {
-class SceneResourceImpl {
+class SCENE_ADDON_PUBLIC SceneResourceImpl {
 public:
     SceneResourceImpl(const SceneResources::SceneResourceType& type, const std::shared_ptr<SceneResourceETS> srETS)
         : type_(type), sceneResourceETS_(srETS)

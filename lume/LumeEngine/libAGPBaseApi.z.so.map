@@ -1,0 +1,7 @@
+{
+  global:
+    *;
+  local:
+    _init;
+    _fini;
+};

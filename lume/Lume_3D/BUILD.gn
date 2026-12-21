@@ -363,6 +363,8 @@ ohos_shared_library("AGP3DApi") {
     ":lume_3d_api",
   ]
 
+  version_script = "libAGP3DApi.z.so.map"
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

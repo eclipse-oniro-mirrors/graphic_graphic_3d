@@ -113,7 +113,12 @@ config("lume_default") {
     "-flto=thin",
     "-Wl,--no-threads",
     "-Wl,--gc-sections",
-    "-Wl,--exclude-libs,ALL",
+    "-Wl,--exclude-libs=libunwind_llvm.a",
+    "-Wl,--exclude-libs=libc++_static.a",
+    "-Wl,--exclude-libs=libvpx_assembly_arm.a",
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
   ]
 
   if (use_musl) {
@@ -131,6 +136,14 @@ config("lume_default") {
     "LIB_RENDER=${LIB_RENDER}",
     "LIB_CORE3D=${LIB_CORE3D}"
   ]
+}
+
+# ThinLTO runs at --lto-O0 unless the toolchain enables its optimizations, so it does no
+# cross-module work. For targets compiled with -Oz that work is almost all size: the size
+# attributes survive into the LTO pipeline, and unused vtables and constants go too. Targets
+# built for speed grow under it instead, from inlining, so it is opt-in per shared library.
+config("lume_lto_size") {
+  ldflags = [ "-Wl,--lto-O2" ]
 }
 
 config("lume_engine_config") {
@@ -394,6 +407,8 @@ ohos_shared_library("AGPBaseApi") {
     ":lume_base_api"
   ]
 
+  version_script = "libAGPBaseApi.z.so.map"
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -405,6 +420,8 @@ ohos_shared_library("AGPEngineApi") {
     ":lume_engine_api"
   ]
 
+  version_script = "libAGPEngineApi.z.so.map"
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -415,6 +432,8 @@ ohos_shared_library("AGPEcshelperApi") {
     public_configs = [
     ":lume_component_help_config"
   ]
+
+  version_script = "libAGPEcshelperApi.z.so.map"
 
   part_name = "graphic_3d"
   subsystem_name = "graphic"

@@ -86,11 +86,15 @@ void RegisterStaticPlugin(const CORE_NS::IPlugin& plugin);
 #else
     // Use "constructor" attribute to call a function during initialization.
     // ("safer", but with dynamic runtime init/memory cost)
+    // NAME##_StaticPlugin is there for the linker to keep the plugin, as with the compiler generated list.
 #define DEFINE_STATIC_PLUGIN(NAME)                                                                  \
     __attribute__((visibility("hidden"))) __attribute__((constructor)) static void registerStatic() \
     {                                                                                               \
         CORE_NS::StaticPluginRegistry::RegisterStaticPlugin(NAME##_pluginData);                    \
-    }
+    }                                                                                               \
+    extern const CORE_NS::IPlugin* const NAME##_StaticPlugin;                                       \
+    __attribute__((visibility("hidden"), used)) const CORE_NS::IPlugin* const NAME##_StaticPlugin = \
+        &NAME##_pluginData
 #endif
 #endif
 #endif

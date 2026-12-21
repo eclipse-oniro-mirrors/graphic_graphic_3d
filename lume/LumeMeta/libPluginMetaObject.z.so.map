@@ -1,0 +1,14 @@
+{
+  global:
+    *;
+  local:
+    _init;
+    _fini;
+    _ZTVNSt3__h15basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEEE;
+    _ZTVNSt3__h19basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE;
+    _ZTVNSt3__h19basic_ostringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE;
+    _ZTTNSt3__h19basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE;
+    _ZTTNSt3__h19basic_ostringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE;
+    _ZTCNSt3__h19basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE0_NS_13basic_istreamIcS2_EE;
+    _ZTCNSt3__h19basic_ostringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE0_NS_13basic_ostreamIcS2_EE;
+};

@@ -1,0 +1,12 @@
+{
+  global:
+    *;
+  local:
+    _init;
+    _fini;
+    _ZN4Core15gPluginRegistryE;
+    _ZN4Core17GetPluginRegisterEv;
+    _ZN4Core7ILogger3UIDE;
+    _ZZN4Base17default_allocatorEvE20DefaultAllocInstance;
+    _ZZN4Core9GetLoggerEvE13gGlobalLogger;
+};

@@ -44,11 +44,15 @@ config("lume_metaobject_config") {
     "-Wno-tautological-unsigned-zero-compare",
     "-Wno-ignored-qualifiers",
     "-Wno-unused-lambda-capture",
-    "-Wno-unused-but-set-variable"
+    "-Wno-unused-but-set-variable",
+    "-Oz",
+    "-fno-exceptions",
+    "-fno-rtti",
   ]
   cflags_cc = [
     "-Wno-overloaded-virtual",
-    "-Wno-missing-braces"
+    "-Wno-missing-braces",
+    "-Oz"
   ]
 }
 
@@ -222,6 +226,14 @@ ohos_shared_library("AGPMetaApi") {
     ":lume_meta_api_config",
   ]
 
+  version_script = "libAGPMetaApi.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
+  ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -243,6 +255,9 @@ ohos_shared_library("libPluginMetaObject") {
     ":libMetaObject",
   ]
   relative_install_dir = "graphics3d"
+  version_script = "libPluginMetaObject.z.so.map"
+  configs = [ "${LUME_CORE_PATH}:lume_lto_size" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

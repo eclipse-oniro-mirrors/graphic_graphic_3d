@@ -41,7 +41,10 @@ config("lume3d_config") {
 
   cflags = [
     "-Wall",
-    "-fexceptions",
+    "-fvisibility=hidden",
+    "-fvisibility-inlines-hidden",
+    "-fno-exceptions",
+    "-fno-rtti",
     "-Wno-sign-compare",
     "-Wno-unused-variable",
     "-Wno-unused-private-field",
@@ -232,6 +235,9 @@ ohos_shared_library("libKitHelper") {
 
   deps = [ ":napi_source" ]
   public_configs = [ ":napi_config", "../../3d_scene_adapter:scene_adapter_config", "../../3d_widget_adapter:widget_adapter_config" ]
+
+  version_script = "libKitHelper.z.so.map"
+
   part_name = "graphic_3d"
   external_deps = [ "hilog:libhilog" ]
   subsystem_name = "graphic"

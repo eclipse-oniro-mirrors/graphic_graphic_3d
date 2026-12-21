@@ -1,0 +1,9 @@
+{
+  global:
+    *;
+  local:
+    _init;
+    _fini;
+    static_plugin_list;
+    static_plugin_list_end;
+};

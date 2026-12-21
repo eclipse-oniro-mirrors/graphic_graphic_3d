@@ -28,8 +28,6 @@ ohos_source_set("lume_engine_dynamic_src") {
   ]
 }
 
-#ohos_shared_library("libAGPDLL") {
-#ohos_shared_library(${LIB_ENGINE_CORE}) {
 ohos_shared_library(LIB_ENGINE_CORE) {
   branch_protector_ret = "pac_ret"
 
@@ -38,6 +36,18 @@ ohos_shared_library(LIB_ENGINE_CORE) {
     "${LUME_CORE_PATH}:libAGPEngine",
   ]
   external_deps = [ "hilog:libhilog" ]
+
+  version_script = "libAGPDLL.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libunwind_llvm.a",
+    "-Wl,--exclude-libs=libc++_static.a",
+    "-Wl,--exclude-libs=libvpx_assembly_arm.a",
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
+  ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

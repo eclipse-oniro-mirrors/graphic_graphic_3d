@@ -881,7 +881,7 @@ void NodeImpl::Attached(bool attached)
     attached_ = attached;
 }
 
-void CleanupNode(TrueRootObject* bo, bool isAttached)
+SCENE_ADDON_PUBLIC void CleanupNode(TrueRootObject* bo, bool isAttached)
 {
     if (!bo) {
         LOG_E("CleanupNode: null root object");

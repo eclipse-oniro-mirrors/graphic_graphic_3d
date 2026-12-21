@@ -113,6 +113,6 @@ private:
     NapiApi::StrongRef children_;
 };
 
-void CleanupNode(TrueRootObject* bo, bool isAttached);
+SCENE_ADDON_PUBLIC void CleanupNode(TrueRootObject* bo, bool isAttached);
 
 #endif

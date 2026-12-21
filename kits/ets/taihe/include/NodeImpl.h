@@ -64,7 +64,7 @@ private:
     std::shared_ptr<NodeETS> nodeETS_;
 };
 
-class NodeImpl : public SceneResourceImpl {
+class SCENE_ADDON_PUBLIC NodeImpl : public SceneResourceImpl {
 public:
     static ::SceneNodes::VariousNodesOrNull MakeVariousNodesOrNull(const std::shared_ptr<NodeETS>& node);
     static ::SceneNodes::VariousNodes MakeVariousNodes(const std::shared_ptr<NodeETS>& node);

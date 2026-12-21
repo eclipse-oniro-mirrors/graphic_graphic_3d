@@ -47,6 +47,8 @@ config("lume_scenewidget_config") {
     "-ffunction-sections",
     "-fdata-sections",
     "-Wno-ignored-qualifiers",
+    "-fno-exceptions",
+    "-fno-rtti"
   ]
   cflags_cc = [
     "-std=c++17",
@@ -54,6 +56,10 @@ config("lume_scenewidget_config") {
     "-Wno-thread-safety-attributes",
     "-Wno-missing-braces",
     "-Oz"
+  ]
+  ldflags = [
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libsec_shared.a",
   ]
 }
 
@@ -285,6 +291,16 @@ ohos_shared_library("AGPSceneApi") {
  public_configs = [
    ":lume_scene_api_config",
  ]
+
+ ldflags = [
+   "-Wl,--exclude-libs=libEGL.a",
+   "-Wl,--exclude-libs=libGLES.a",
+   "-Wl,--exclude-libs=libvulkan_headers.a",
+   "-Wl,--exclude-libs=libc++abi.a",
+ ]
+
+ version_script = "libAGPSceneApi.z.so.map"
+
  part_name = "graphic_3d"
  subsystem_name = "graphic"
 }
@@ -296,6 +312,11 @@ ohos_shared_library("libPluginSceneWidget") {
     ":lume_scenewidget_src",
   ]
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginSceneWidget.map"
+
+  configs = [ "${LUME_CORE_PATH}:lume_lto_size" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -396,6 +417,9 @@ ohos_shared_library("libPluginLumeSceneMetadataImporter") {
 
   deps = [ ":lume_scene_metadata_importer_src" ]
   relative_install_dir = "graphics3d"
+  version_script = "libPluginLumeSceneMetadataImporter.z.so.map"
+  configs = [ "${LUME_CORE_PATH}:lume_lto_size" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -543,6 +567,10 @@ ohos_shared_library("libPluginLumeSceneImporter") {
 
   deps = [ ":lume_scene_importer_src" ]
   relative_install_dir = "graphics3d"
+  version_script = "libPluginLumeSceneImporter.z.so.map"
+
+  configs = [ "${LUME_CORE_PATH}:lume_lto_size" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
