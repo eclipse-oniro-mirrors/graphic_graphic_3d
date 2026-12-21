@@ -227,6 +227,14 @@ ohos_shared_library("scene_bridge_ani") {
 
   deps = [ ":sceneAdapterInterface" ]
 
+  version_script = "libscene_bridge_ani.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
+  ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

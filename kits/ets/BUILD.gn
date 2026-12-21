@@ -71,6 +71,10 @@ config("lume3d_config") {
   cflags = [
     "-Wall",
     "-fexceptions",
+    "-fvisibility=hidden",
+    "-fvisibility-inlines-hidden",
+    "-fno-exceptions",
+    "-fno-rtti",
     "-Wno-sign-compare",
     "-Wno-unused-variable",
     "-Wno-unused-private-field",
@@ -301,6 +305,17 @@ taihe_shared_library("scene_ani") {
     ":taihe_config",
     "../../3d_scene_adapter:scene_adapter_config",
     "../../3d_widget_adapter:widget_adapter_config"
+  ]
+
+  version_script = "libscene_ani.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libclang_rt.builtins.a",
+    "-Wl,--exclude-libs=libclang_rt.gwp_asan.a",
+    "-Wl,--exclude-libs=libEGL.a",
+    "-Wl,--exclude-libs=libGLES.a",
+    "-Wl,--exclude-libs=libnode_header_notice.a",
   ]
 }
 

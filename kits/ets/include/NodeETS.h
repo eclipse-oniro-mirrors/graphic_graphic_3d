@@ -26,9 +26,10 @@
 #include "SceneResourceETS.h"
 #include "property_proxy/Vec3Proxy.h"
 #include "property_proxy/QuatProxy.h"
+#include "export.h"
 
 namespace OHOS::Render3D {
-class NodeETS : public SceneResourceETS, public std::enable_shared_from_this<NodeETS> {
+class SCENE_ADDON_PUBLIC NodeETS : public SceneResourceETS, public std::enable_shared_from_this<NodeETS> {
     friend bool operator==(const SCENE_NS::INode::Ptr node, const std::shared_ptr<NodeETS> nodeETS);
     friend class CameraETS;
 

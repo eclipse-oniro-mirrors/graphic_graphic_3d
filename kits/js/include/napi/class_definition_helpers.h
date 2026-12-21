@@ -23,6 +23,7 @@
 #include <node_api.h>
 #endif
 
+#include "export.h"
 #include "function_context.h"
 #include "utils.h"
 

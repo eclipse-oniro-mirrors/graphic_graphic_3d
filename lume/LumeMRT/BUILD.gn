@@ -42,7 +42,7 @@ config("lume_mrt_config") {
   }
 
   ldflags = [
-    "-Wl,--exclude-libs,ALL",
+    "-Wl,--exclude-libs=libc++abi.a",
   ]
 
   cflags = [
@@ -229,6 +229,9 @@ ohos_shared_library("libPluginMRT") {
   ]
 
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginMRT.map"
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

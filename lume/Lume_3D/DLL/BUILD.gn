@@ -56,6 +56,11 @@ ohos_shared_library(LIB_CORE3D) {
   ]
 
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginAGP3D.z.so.map"
+
+  ldflags = [ "-Wl,--exclude-libs=libAGP3D.a" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

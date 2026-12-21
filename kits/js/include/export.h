@@ -23,11 +23,27 @@
 #ifdef LUMETS_EXPORT
 #ifdef _WIN32
 #define SCENE_ADDON_PUBLIC __declspec(dllexport)
+#else
+#define SCENE_ADDON_PUBLIC __attribute__((visibility("default")))
 #endif
 #elif defined(_WIN32)
 #define SCENE_ADDON_PUBLIC __declspec(dllimport)
 #else
-#define SCENE_ADDON_PUBLIC
+#define SCENE_ADDON_PUBLIC __attribute__((visibility("default")))
+#endif
+
+/**
+ * @def SCENE_ADDON_HIDDEN
+ * @brief Keeps a symbol out of KitHelper's exports where the compiler exports by default.
+ * @def SCENE_ADDON_NOINLINE
+ * @brief Keeps a function out of line, so that its exported instantiations exist in KitHelper.
+ */
+#ifdef _WIN32
+#define SCENE_ADDON_HIDDEN
+#define SCENE_ADDON_NOINLINE __declspec(noinline)
+#else
+#define SCENE_ADDON_HIDDEN __attribute__((visibility("hidden")))
+#define SCENE_ADDON_NOINLINE __attribute__((noinline))
 #endif
 
 #endif  // LUMETS_EXPORT_H

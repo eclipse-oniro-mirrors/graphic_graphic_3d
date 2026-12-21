@@ -89,6 +89,11 @@ ohos_shared_library(LIB_JPG) {
   ]
 
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginAGPJpg.z.so.map"
+
+  ldflags = [ "-Wl,--exclude-libs=libc++abi.a" ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }

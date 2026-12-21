@@ -1,0 +1,10 @@
+{
+  global:
+    *;
+  local:
+    _init;
+    _fini;
+    tstr_*;
+    tobj_*;
+    taihe_platform_ani_*;
+};

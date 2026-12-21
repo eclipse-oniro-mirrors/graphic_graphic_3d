@@ -28,6 +28,7 @@
 
 #include "../TrueRootObject.h"
 #include "env.h"
+#include "export.h"
 #include "utils.h"
 #include "value.h"
 

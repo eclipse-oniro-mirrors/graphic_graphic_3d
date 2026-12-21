@@ -615,6 +615,14 @@ ohos_shared_library(LIB_RENDER) {
     ":lume_render_rofs_obj"
   ]
   relative_install_dir = "graphics3d"
+
+  version_script = "libPluginAGPRender.z.so.map"
+
+  ldflags = [
+    "-Wl,--exclude-libs=libc++abi.a",
+    "-Wl,--exclude-libs=libvma.a",
+  ]
+
   part_name = "graphic_3d"
   subsystem_name = "graphic"
 }
@@ -625,6 +633,15 @@ ohos_shared_library("AGPRenderApi") {
   public_configs = [
     ":lume_render_api",
   ]
+
+  ldflags = [
+    "-Wl,--exclude-libs=libEGL.a",
+    "-Wl,--exclude-libs=libGLES.a",
+    "-Wl,--exclude-libs=libvulkan_headers.a",
+    "-Wl,--exclude-libs=libc++abi.a",
+  ]
+
+  version_script = "libAGPRenderApi.z.so.map"
 
   part_name = "graphic_3d"
   subsystem_name = "graphic"

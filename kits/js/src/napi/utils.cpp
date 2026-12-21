@@ -160,7 +160,7 @@ napi_value MyInstanceState::FetchCtor(BASE_NS::string_view name)
 }
 
 template <typename type>
-SCENE_ADDON_PUBLIC bool ValidateType(napi_valuetype jstype, bool isArray)
+SCENE_ADDON_NOINLINE SCENE_ADDON_PUBLIC bool ValidateType(napi_valuetype jstype, bool isArray)
 {
     /*
       napi_undefined,
