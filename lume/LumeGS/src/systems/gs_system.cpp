@@ -200,6 +200,11 @@ private:
 
     std::mutex entityTrackingMtx_;
     BASE_NS::vector<Entity> entitiesBeingLoaded_;
+    // Entities whose background load has finished: GsComponent.isLoaded is deferred until the
+    // GS render node has recorded its first content frame (or the fallback deadline expires).
+    BASE_NS::vector<Entity> entitiesPendingReady_;
+    bool contentReadyDeadlineArmed_ = false;
+    std::chrono::steady_clock::time_point contentReadyDeadline_ {};
 
     CORE_NS::Entity gsConfigEntity_;
 
@@ -641,6 +646,36 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
 #endif
     }
 
+    // Report GsComponent.isLoaded only after the render node has recorded real content, so that
+    // consumers hiding a static placeholder on this flag never expose an unrendered surface.
+    // The deadline keeps the previous behaviour for consumers that never render the model.
+    {
+        std::lock_guard<std::mutex> lock(entityTrackingMtx_);
+        if (!entitiesPendingReady_.empty()) {
+            bool contentRendered = false;
+            if (dataStoreGs_ && dataStoreGs_->GetGsRenderData()) {
+                contentRendered = dataStoreGs_->GetGsRenderData()->contentRendered;
+            }
+            const bool timedOut =
+                contentReadyDeadlineArmed_ && std::chrono::steady_clock::now() >= contentReadyDeadline_;
+            if (contentRendered || timedOut) {
+                for (const auto& pendingEntity : entitiesPendingReady_) {
+                    CORE_NS::ScopedHandle<GsComponent> writeHandle = gsManager_.Write(pendingEntity);
+                    if (writeHandle) {
+                        writeHandle->isLoaded = true;
+                    }
+                    if (!contentRendered) {
+                        CORE_LOG_W(
+                            "GsSystem: no content frame rendered within %d s, reporting isLoaded for entity %llu",
+                            3, (unsigned long long)pendingEntity.id);
+                    }
+                }
+                entitiesPendingReady_.clear();
+                contentReadyDeadlineArmed_ = false;
+            }
+        }
+    }
+
     // reload if path changed
     BASE_NS::vector<Entity> reloadGsComponents;
     const auto& prims = dataStoreGs_->GetGsPrimitives();
@@ -799,6 +834,11 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                     writeHandle->isLoaded = false;
                     writeHandle->isPrimitiveValid = false;
                 }
+                {
+                    std::lock_guard<std::mutex> lock(entityTrackingMtx_);
+                    entitiesPendingReady_.clear();
+                    contentReadyDeadlineArmed_ = false;
+                }
             }
 
             // subModelIndex selects which sub-model of the source container is loaded.
@@ -842,9 +882,16 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                     it != entitiesBeingLoaded_.end()) {
                     entitiesBeingLoaded_.erase(it);
 
-                    CORE_NS::ScopedHandle<GsComponent> writeHandle = gsManager_.Write(dfc.second);
-                    if (writeHandle) {
-                        writeHandle->isLoaded = true;
+                    // Loading finished, but isLoaded must not flip until the first content frame
+                    // has been rendered; otherwise consumers hide their static placeholder while
+                    // the GS surface is still unrendered.
+                    auto pendingIt = std::find(entitiesPendingReady_.begin(), entitiesPendingReady_.end(), dfc.second);
+                    if (pendingIt == entitiesPendingReady_.end()) {
+                        entitiesPendingReady_.push_back(dfc.second);
+                    }
+                    if (!contentReadyDeadlineArmed_) {
+                        contentReadyDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                        contentReadyDeadlineArmed_ = true;
                     }
                 }
 

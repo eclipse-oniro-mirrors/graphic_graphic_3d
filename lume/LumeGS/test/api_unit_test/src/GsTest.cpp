@@ -190,8 +190,12 @@ public:
             if (gsComponentManager->Read(entity)->isLoaded) {
                 break;
             }
-            
+
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // isLoaded is only written inside GsSystem::Update (deferred until the
+            // first content frame or the readiness deadline), so the poll must tick.
+            auto* ecsRawPtrTick = ecs.get();
+            engine->TickFrame(BASE_NS::array_view(&ecsRawPtrTick, 1));
         }
 
         // tick once more to flip the render data storage

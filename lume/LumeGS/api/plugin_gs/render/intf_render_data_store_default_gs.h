@@ -335,6 +335,9 @@ struct GsRenderData {
     // Render parameters
 
     bool areResourcesLoaded { false };
+    // Set by the GS render node on the first frame it records real content. Used to defer
+    // GsComponent.isLoaded (and any consumer placeholder hiding) until pixels exist.
+    bool contentRendered { false };
     bool convertGsColorSrgb { false };
     bool gsEnableDepthPass { false };
     bool use16bitSurfaceTarget { false };

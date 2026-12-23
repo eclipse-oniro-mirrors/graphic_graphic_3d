@@ -2104,6 +2104,11 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             ExecuteGaussianRenderPass(cmdList, cameraViewMatrix_, renderData, cpuSortFinished);
         }
         renderedFrame = true;
+        // Real content is being recorded for the active render data: consumers may now treat
+        // the model as ready (see GsSystem::Update, which reports GsComponent.isLoaded).
+        if (!renderData->contentRendered) {
+            renderData->contentRendered = true;
+        }
 
         UpdateRenderStatusUbo(cmdList);
     }

@@ -236,7 +236,7 @@ void CreateGsRenderImages(
     renderData->depthStoreCacheHandle = gpuResourceMgr.Create("GS3DDepthStorageCache_" + loadCtx.uniqueName, desc);
     desc.format = renderData->lightweightSrEnabled
         ? Format::BASE_FORMAT_R8G8B8A8_UNORM
-        : (renderData->use16bitSurfaceTarget ? Format::BASE_FORMAT_R16G16B16A16_UNORM
+        : (renderData->use16bitSurfaceTarget ? Format::BASE_FORMAT_R16G16B16A16_SFLOAT
                                              : Format::BASE_FORMAT_R8G8B8A8_UNORM);
     desc.usageFlags =
         ImageUsageFlagBits::CORE_IMAGE_USAGE_SAMPLED_BIT | ImageUsageFlagBits::CORE_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
