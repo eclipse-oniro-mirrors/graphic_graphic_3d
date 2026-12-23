@@ -107,6 +107,8 @@ namespace {
 
 const string_view RENDER_DATA_STORE_DEFAULT_STAGING { "RenderDataStoreDefaultStaging" };
 
+constexpr int CONTENT_READY_TIMEOUT_SECONDS { 3 };
+
 class GsSystem final : public IGsSystem, private IEcs::ComponentListener {
 public:
     explicit GsSystem(IEcs& aECS);
@@ -667,7 +669,7 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                     if (!contentRendered) {
                         CORE_LOG_W(
                             "GsSystem: no content frame rendered within %d s, reporting isLoaded for entity %llu",
-                            3, (unsigned long long)pendingEntity.id);
+                            CONTENT_READY_TIMEOUT_SECONDS, (unsigned long long)pendingEntity.id);
                     }
                 }
                 entitiesPendingReady_.clear();
@@ -890,7 +892,8 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
                         entitiesPendingReady_.push_back(dfc.second);
                     }
                     if (!contentReadyDeadlineArmed_) {
-                        contentReadyDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                        contentReadyDeadline_ =
+                            std::chrono::steady_clock::now() + std::chrono::seconds(CONTENT_READY_TIMEOUT_SECONDS);
                         contentReadyDeadlineArmed_ = true;
                     }
                 }
