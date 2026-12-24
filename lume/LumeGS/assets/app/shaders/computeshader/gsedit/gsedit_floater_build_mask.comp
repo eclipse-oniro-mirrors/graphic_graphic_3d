@@ -1,0 +1,49 @@
+#version 460 core
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_ARB_shading_language_420pack : enable
+
+// Builds the fused floater-removal op's PRIVATE remove mask from its frozen
+// index list. Writes nothing but that mask -- the shared selection buffer is
+// never touched, which is what distinguishes this op from a real
+// select-by-index (the user's pending selection survives).
+//
+//   binding 0 - floater remove mask, size maxNumSplats + 1
+//   binding 1 - frozen index list, [0] = count, [1..count] = splat indices
+
+#include "3d/shaders/common/3d_dm_structures_common.h"
+#include "common/gs_struct_common.h"
+#include "common/gs_common.h"
+#include "common/gs_edit_common.h"
+
+layout(set = 0, binding = 0, std430) restrict buffer floaterRemoveMaskBuffer
+{
+    uint floaterRemoveMask[];
+};
+
+layout(set = 0, binding = 1, std430) readonly restrict buffer floaterIndexListBuffer
+{
+    uint floaterIndexList[];
+};
+
+layout(push_constant, std430) uniform uEditPushConstant
+{
+    // floaterIndexList[0] mirrored from the CPU
+    uint listCount;
+    // immutable splat count, bounds check for list entries
+    uint maxNumSplats;
+    uint pad0;
+    uint pad1;
+} uPc;
+
+layout(local_size_x = GS_EDIT_WORKGROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
+void main()
+{
+    const uint globalId = gl_GlobalInvocationID.x;
+    if (globalId >= uPc.listCount) {
+        return;
+    }
+    const uint splatIndex = floaterIndexList[globalId + 1u];
+    if (splatIndex < uPc.maxNumSplats) {
+        floaterRemoveMask[splatIndex + 1u] = 1u;
+    }
+}

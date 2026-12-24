@@ -62,6 +62,12 @@ void ShaderActionExecutor::Execute(
     const PsoData psoData = GetPsoData(0xFFFFffff);
     cmdList.BindPipeline(psoData.psoHandle);
 
+    // push constant data
+    GsEditPushConstantData pcData{};
+    pcData.editCommon.bufferFlipIndex = context.bufferPingPong ? 1u : 0u;
+    pcData.editCommon.editPassIndex = context.modifyingPassIdx;
+    pcData.editCommon.actionIndex = context.actionIndex;
+
     // bind all buffers
     set0Binder_->BindBuffer(0u, context.immutableSplatData.GetHandle(), 0);
     set0Binder_->BindBuffer(1u, context.gsEditSplatData0.GetHandle(), 0);
@@ -72,15 +78,11 @@ void ShaderActionExecutor::Execute(
     set0Binder_->BindBuffer(6u, context.cameraUniformBuffer.GetHandle(), 0);
     set0Binder_->BindBuffer(7u, context.gsDynamicDataBuffer.GetHandle(), 0);
 
+    PrepareCustomBindings(*set0Binder_, action, pcData, context);
+
     const auto& set0Handle = set0Binder_->GetDescriptorSetHandle();
     cmdList.UpdateDescriptorSet(set0Handle, set0Binder_->GetDescriptorSetLayoutBindingResources());
     cmdList.BindDescriptorSet(0, set0Handle);
-
-    // push constant data
-    GsEditPushConstantData pcData{};
-    pcData.editCommon.bufferFlipIndex = context.bufferPingPong ? 1u : 0u;
-    pcData.editCommon.editPassIndex = context.modifyingPassIdx;
-    pcData.editCommon.actionIndex = context.actionIndex;
 
     PrepareCustomPushConstantData(action, pcData);
 

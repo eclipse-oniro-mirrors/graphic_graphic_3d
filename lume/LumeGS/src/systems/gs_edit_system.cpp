@@ -444,36 +444,9 @@ uint32_t GsEditSystem::PushEditAction(const BASE_NS::string& actionStr)
         const uint32_t result = dataStoreGsEdit_->PushGsEditAction(std::move(action));
         return result;
     } else if (editAction.isPopAction) {
-        // Undo semantics: FloaterRemoval marker on top means the pipeline
-        // completed. The stack below the marker is [SelectByIndex x N,
-        // RemoveSelected] where N >= 1 (multi-pass accumulation pushes one
-        // SelectByIndex per call before a single RemoveSelected). The
-        // zero-floater case has only the marker (no RemoveSelected below).
-        // Undo must pop the marker, RemoveSelected, and ALL consecutive
-        // SelectByIndex entries to fully revert the floater removal.
-        const auto& editStack = dataStoreGsEdit_->GetEditActionStack();
-        if (!editStack.empty()) {
-            const auto& topAction = editStack.back();
-            if (topAction.type == GsEditActionType::FloaterRemoval) {
-                const size_t stackSize = editStack.size();
-                if (stackSize >= 2u &&
-                    editStack[stackSize - 2u].type == GsEditActionType::RemoveSelected) {
-                    (void)dataStoreGsEdit_->PopGsEditAction(); // marker
-                    (void)dataStoreGsEdit_->PopGsEditAction(); // RemoveSelected
-                    // Pop all consecutive SelectByIndex entries.
-                    while (!dataStoreGsEdit_->GetEditActionStack().empty()) {
-                        const auto& s = dataStoreGsEdit_->GetEditActionStack();
-                        if (!s.empty() && s.back().type == GsEditActionType::SelectByIndex) {
-                            (void)dataStoreGsEdit_->PopGsEditAction();
-                        } else {
-                            break;
-                        }
-                    }
-                    return static_cast<uint32_t>(dataStoreGsEdit_->GetEditActionStack().size());
-                }
-                return dataStoreGsEdit_->PopGsEditAction();
-            }
-        }
+        // Per-run floater semantics need no special undo handling: a completed
+        // run leaves one plain decayed FloaterRemovalRemove op on the stack, a
+        // pending (still running) request pops like any other action.
         return dataStoreGsEdit_->PopGsEditAction();
     } else {
         CORE_LOG_E("GsEditSystem::PushEditAction: Invalid command: %s", actionStr.c_str());

@@ -1,0 +1,142 @@
+#version 460 core
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_ARB_shading_language_420pack : enable
+
+// Compaction pass of the fused floater-removal op: drops every splat flagged
+// in the op's PRIVATE remove mask and counts survivors into the indirect
+// counter. Dedicated shader (a copy of the remove-selection compaction) so
+// the selection semantics of gsedit_remove_selection cannot leak in: binding
+// 3 is ALWAYS the private mask here, it is never cleared (the prep pass
+// clears it) and the user's shared selection buffer is neither read nor
+// written.
+// The list behind the mask holds ABSOLUTE (immutable-buffer) indices: the
+// splat in slot globalId is tested against the mask at its absolute index,
+// looked up in the original-index buffer (binding 5). Compaction writes
+// survivors to slots handed out by an atomic, so the slot order differs
+// between replays; the absolute index is carried along with each splat.
+// Bindings 6..7 belong to the shared generic layout and are unused.
+//
+//   binding 0 - immutable input splat data
+//   binding 1 - ping-pong buffer 0
+//   binding 2 - ping-pong buffer 1
+//   binding 3 - floater remove mask (private, [1+absolute index] = remove flag)
+//   binding 4 - indirect dispatch counter (prevCounter in, counter out)
+//   binding 5 - original-index buffer, two halves: the compaction with index
+//               uPc.data[0] reads half (index - 1) % 2 and writes half
+//               index % 2, uPc.data[1] entries each
+
+#include "3d/shaders/common/3d_dm_structures_common.h"
+#include "common/gs_struct_common.h"
+#include "common/gs_common.h"
+#include "common/gs_edit_common.h"
+
+layout(set = 0, binding = 0, std430) readonly restrict buffer inGSData
+{
+    GsSplatData gsData[];
+};
+
+layout(set = 0, binding = 1, std430) restrict buffer editGsData0Buffer
+{
+    GsSplatData editGsData0[];
+};
+
+layout(set = 0, binding = 2, std430) restrict buffer editGsData1Buffer
+{
+    GsSplatData editGsData1[];
+};
+
+layout(set = 0, binding = 3, std430) restrict buffer floaterRemoveMaskBuffer
+{
+    uint floaterRemoveMask[];
+};
+
+layout(set = 0, binding = 4, std430) restrict buffer indirectDispatchCounterBuffer
+{
+    IndirectEditDispatchCounterBuffer indirectCounter;
+};
+
+layout(set = 0, binding = 5, std430) restrict buffer gsOriginalIndexBuffer
+{
+    uint gsOriginalIndices[];
+};
+
+// Layout-required bindings, unused by this shader but declared so the shader
+// matches the shared generic pipeline layout exactly.
+layout(set = 0, binding = 6, std140) readonly uniform uCameraMatrices
+{
+    GsCameraUboStruct cameraUbo;
+};
+
+layout(set = 0, binding = 7, std140) readonly uniform uGSDynamicDataBuffer
+{
+    GsDynamicDataStruct gsDynamicDatas[GS_MAX_NUM_GS_OBJECTS];
+};
+
+layout(push_constant, std430) uniform uEditPushConstant
+{
+    GsEditPushConstantData uPc;
+};
+
+GsSplatData GetSplatData(const uint readIndex)
+{
+    // if true, read from 0 and write to 1
+    const bool writeToBuffer1 = uPc.editCommon.bufferFlipIndex == 1u;
+    const uint editPassIndex = uPc.editCommon.editPassIndex;
+
+    if (editPassIndex == 0) {
+        // first pass, read from immutable input
+        return gsData[readIndex];
+    } else {
+        // not a first pass, read from ping-pong buffers
+        if (writeToBuffer1) {
+            return editGsData0[readIndex];
+        } else {
+            return editGsData1[readIndex];
+        }
+    }
+}
+
+// Absolute index of the splat currently sitting in slot readIndex. Without an
+// earlier compaction the slots still are in original order.
+uint GetOriginalIndex(const uint readIndex)
+{
+    if (uPc.data[0] == 0u) {
+        return readIndex;
+    }
+    return gsOriginalIndices[uPc.data[1] * ((uPc.data[0] - 1u) % 2u) + readIndex];
+}
+
+void WriteDataOut(const GsSplatData splatData, const uint originalIndex)
+{
+    // increment count for next pass
+    const uint splatWriteIdx = atomicAdd(indirectCounter.counter, 1u);
+
+    const bool writeToBuffer1 = uPc.editCommon.bufferFlipIndex == 1u;
+
+    if (writeToBuffer1) {
+        editGsData1[splatWriteIdx] = splatData;
+    } else {
+        editGsData0[splatWriteIdx] = splatData;
+    }
+
+    // the survivor keeps its absolute index wherever the compaction puts it
+    gsOriginalIndices[uPc.data[1] * (uPc.data[0] % 2u) + splatWriteIdx] = originalIndex;
+}
+
+layout(local_size_x = GS_EDIT_WORKGROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
+void main()
+{
+    const uint globalId = gl_GlobalInvocationID.x;
+
+    if (globalId >= indirectCounter.prevCounter) {
+        return;
+    }
+
+    // the mask is indexed by absolute index, so the result does not depend
+    // on how earlier compactions ordered the slots
+    const uint originalIndex = GetOriginalIndex(globalId);
+
+    if (floaterRemoveMask[originalIndex + 1u] != 1u) {
+        WriteDataOut(GetSplatData(globalId), originalIndex);
+    }
+}

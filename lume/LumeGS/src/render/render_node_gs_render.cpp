@@ -1425,6 +1425,11 @@ void RenderNodeGsRender::CheckEnsureEditorState()
         gsEditor_.reset();
         // clear the stack for future use
         dataStoreEdit_->ClearEditActionStack();
+        // the published edited buffer and its slot mapping belonged to the
+        // editor that was just destroyed; rendering is back on the immutable
+        // buffer
+        dataStoreEdit_->SetEditedSplatBuffer({});
+        dataStoreEdit_->SetEditedSplatOrigIds({}, 0u);
         CORE_LOG_I("RenderNodeGsRender: GS Editor Destroyed");
     }
 }
@@ -1686,10 +1691,7 @@ void RenderNodeGsRender::PreExecuteFrame()
     // add edit actions to editor
     if (gsEditor_ && dataStoreEdit_ && dataStoreEdit_->HasActionStackBeendUpdated()) {
         dataStoreEdit_->UpdateCameras(cameraViewMatrix_, cameraProjMatrix_);
-        gsEditor_->ClearActionStack();
-        for (const GsEditAction& editAction : dataStoreEdit_->GetEditActionStack()) {
-            gsEditor_->PushActionToStack(editAction);
-        }
+        gsEditor_->SetActionStack(dataStoreEdit_->GetEditActionStack());
     }
     if (recreateDescriptorSets) {
         RecreateDescriptorSets();
@@ -1894,18 +1896,48 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
             }
 
             if (dataStoreEdit_->HasActionStackBeendUpdated()) {
+                // The editor's stack copy was synced in PreExecuteFrame. The
+                // floater detection node pops the pending request and pushes
+                // the decayed op during ITS PreExecuteFrame -- i.e. after this
+                // node's PreExecuteFrame already synced. Executing that stale
+                // copy would run the no-op request and MarkStackAsExecuted
+                // would then swallow the freshly pushed decayed op (it never
+                // replays). The copy cannot be re-synced here either: a buffer
+                // created during ExecuteFrame is not mappable until the
+                // frame's render nodes are done, and ExecuteStack maps the
+                // per-action camera buffer right away. So leave the stack
+                // marked as updated and let the next frame's PreExecuteFrame
+                // sync it.
                 const auto& editStack = dataStoreEdit_->GetEditActionStack();
-                if (!editStack.empty()) {
-                    if (gsEditor_->ExecuteStack(cmdList)) {
+                if (editStack.empty() || gsEditor_->HasActionStack(editStack)) {
+                    // An empty stack returns false from ExecuteStack; it must
+                    // still be marked as executed, otherwise the editor
+                    // recreates its per-action camera buffer every frame.
+                    const bool replayed = gsEditor_->ExecuteStack(cmdList);
+                    if (replayed || editStack.empty()) {
                         dataStoreEdit_->MarkStackAsExecuted();
                     }
-                } else {
-                    gsEditor_->ExecuteStack(cmdList);
-                    dataStoreEdit_->MarkStackAsExecuted();
+                    // A compaction assigns output slots with GPU atomics, so
+                    // the slot order of the edited buffer -- and with it the
+                    // slot -> absolute index mapping -- may change on every
+                    // such replay.
+                    if (replayed && gsEditor_->GetCompactionCount() > 0u) {
+                        dataStoreEdit_->SetEditReplayGeneration(++editReplayGeneration_);
+                    }
                 }
             }
 
             gsHandlesCache_.gsSplatDataRender = gsEditor_->GetGsEditedBuffer();
+            // Publish the edited buffer for the floater detection node: it
+            // renders this buffer, so detection runs on what is on screen.
+            dataStoreEdit_->SetEditedSplatBuffer(gsHandlesCache_.gsSplatDataRender);
+            // ... together with the mapping that turns detected slots into
+            // the absolute indices the decayed floater ops are stored with.
+            {
+                uint32_t origIdOffset = 0u;
+                const RENDER_NS::RenderHandleReference origIds = gsEditor_->GetGsEditedSplatOrigIds(origIdOffset);
+                dataStoreEdit_->SetEditedSplatOrigIds(origIds, origIdOffset);
+            }
             bool buffersDifferent = dataStore_->GetGsRenderData()->gsSplatData.GetHandle() !=
                                     gsHandlesCache_.gsSplatDataRender.GetHandle();
             bool shouldExport = (buffersDifferent || aiEditDirty) && dataStoreEdit_->IsExportModelFlagEnabled();

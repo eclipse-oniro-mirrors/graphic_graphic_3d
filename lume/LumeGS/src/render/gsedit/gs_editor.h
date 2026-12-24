@@ -75,6 +75,17 @@ public:
     // pushes an action to the stack
     void PushActionToStack(const GsEditAction& action);
 
+    // replaces the whole editor stack in one go (single perActionDataBuffer
+    // recreation instead of one per action). Call it outside ExecuteFrame:
+    // the per-action buffer is mapped by the next ExecuteStack, and a buffer
+    // created during ExecuteFrame cannot be mapped until the frame's render
+    // nodes are done.
+    void SetActionStack(const BASE_NS::vector<GsEditAction>& actions);
+
+    // true if the editor's stack copy is the given stack: same actions (type
+    // and params) in the same order
+    bool HasActionStack(const BASE_NS::vector<GsEditAction>& actions) const;
+
     // deletes the last element from the stack and returns the index of the deleted action
     uint32_t PopActionFromStack();
 
@@ -86,6 +97,15 @@ public:
     void CreateDescriptorSets();
 
     RENDER_NS::RenderHandleReference GetGsEditedBuffer();
+    // Absolute (immutable-buffer) index of every slot of the buffer returned by
+    // GetGsEditedBuffer(): slot i holds the splat with original index
+    // buffer[elementOffset + i]. Returns an empty handle while the slots still
+    // are in original order.
+    RENDER_NS::RenderHandleReference GetGsEditedSplatOrigIds(uint32_t& elementOffset);
+    // Number of splat-reordering (compaction) actions executed by the most
+    // recent ExecuteStack. A non-zero count means the replay may have changed
+    // the slot order of the edited buffer.
+    uint32_t GetCompactionCount() const;
     RENDER_NS::RenderHandleReference GetIndirectDispatchBuffer();
 
     uint32_t GetEditorNumSplats();
@@ -125,7 +145,7 @@ private:
     // execute a single action
     void ExecuteAction(RENDER_NS::IRenderCommandList& cmdList, IActionExecutor* executor, const GsEditAction& action,
         GsRenderData* renderData, const uint32_t actionIndex, const uint32_t modifyingPassIdx,
-        const bool isSelectionAction);
+        const uint32_t compactionIdx, const uint32_t repeatIdx, const bool isSelectionAction);
 
     // updates the indirect dispatch sizes and zeroes the count
     void ExecuteUpdateIndirectDispatch(RENDER_NS::IRenderCommandList& cmdList, const uint32_t numInputSplats,
@@ -173,6 +193,18 @@ private:
     // NOTE: currently no support for spherical harmonics or ASTC handling!
 
     RENDER_NS::RenderHandleReference gsSelectionIndexBuffer;  // edit index buffer
+
+    // Absolute splat index of every slot of the edited buffers. Compaction
+    // (RemoveSelected, floater removal) assigns output slots with GPU atomics,
+    // so the slot order is not stable across replays; the absolute index rides
+    // along with each splat instead. Two halves: the compaction with index k
+    // reads half (k - 1) % 2 and writes half k % 2, gsOrigIdBufferCapacity_
+    // entries each.
+    RENDER_NS::RenderHandleReference gsOrigIdBuffer;
+    uint32_t gsOrigIdBufferCapacity_ { 0u };
+    // Compactions executed by the most recent ExecuteStack (see
+    // GetGsEditedSplatOrigIds).
+    uint32_t compactionCount_ { 0u };
 
     RENDER_NS::RenderHandleReference cameraUniformBuffer_;  // camera uniform buffer from RenderNodeGsRender
     RENDER_NS::RenderHandleReference gsDynamicDataBuffer_;  // GS dynamic data uniform buffer from RenderNodeGsRender

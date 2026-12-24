@@ -144,6 +144,18 @@ public:
     void SetFloaterRemovalTaskId(uint64_t id) override;
     uint64_t GetFloaterRemovalTaskId() const override;
 
+    // floater detection input: the edited splat buffer published by
+    // RenderNodeGsRender (see SetEditedSplatBuffer)
+    void SetEditedSplatBuffer(const RENDER_NS::RenderHandleReference& buffer) override;
+    RENDER_NS::RenderHandleReference GetEditedSplatBuffer() const override;
+    // slot -> absolute index mapping of that buffer, and the replay
+    // generation the mapping belongs to
+    void SetEditedSplatOrigIds(const RENDER_NS::RenderHandleReference& buffer, uint32_t elementOffset) override;
+    RENDER_NS::RenderHandleReference GetEditedSplatOrigIdBuffer() const override;
+    uint32_t GetEditedSplatOrigIdOffset() const override;
+    void SetEditReplayGeneration(uint32_t generation) override;
+    uint32_t GetEditReplayGeneration() const override;
+
 private:
     CORE_NS::IFileManager& fileManager_;
     RENDER_NS::IRenderContext& context_;
@@ -176,6 +188,10 @@ private:
     FloaterRemovalCb floaterRemovalCb_ {};
     float floaterRemovalProgress_ { 0.0f };
     uint64_t floaterRemovalTaskId_ { 0u };
+    RENDER_NS::RenderHandleReference editedSplatBuffer_;
+    RENDER_NS::RenderHandleReference editedSplatOrigIdBuffer_;
+    uint32_t editedSplatOrigIdOffset_ { 0u };
+    uint32_t editReplayGeneration_ { 0u };
 };
 } // namespace GS
 

@@ -61,6 +61,7 @@ enum class GsEditActionType : uint32_t {
     Transform,
     ColorSelection,
     FloaterRemoval,
+    FloaterRemovalRemove,
 
     NumActions, // not a valid action, used for acquiring the number of actions
 };
@@ -116,6 +117,18 @@ struct FloaterRemovalOptions : IGsEditActionParams {
     uint32_t mode { 0u }; // FloaterRemovalMode::SINGLE_VIEW
     uint64_t taskId { 0u }; // unique ID to correlate with the JS FloaterRemovalTask
     bool IsFloaterRemovalOptions() const override { return true; }
+};
+
+// Decayed "remove floaters by index" edit op produced by one completed floater
+// detection run (per-run semantics: one op per run, no union merge). It
+// removes exactly the listed splats via a private mask and never touches the
+// shared selection buffer. Indices are ABSOLUTE (immutable-buffer) indices:
+// they stay valid for the op's whole lifetime because compactions assign
+// slots with GPU atomics and may order them differently on every replay.
+// Buffer layout is [count, idx0, idx1, ...].
+struct FloaterRemovalRemove : IGsEditActionParams {
+    RENDER_NS::RenderHandleReference indices;
+    uint32_t count { 0u };
 };
 
 struct NoParams : IGsEditActionParams {};
@@ -181,6 +194,29 @@ public:
         BASE_NS::Math::Vec3& rayOrigin, BASE_NS::Math::Vec3& rayDir, Export3DBoxCb cb) = 0;
 
     virtual BASE_NS::pair<BASE_NS::Math::Vec3, BASE_NS::Math::Vec3> GetRecommended3DBoxRay() const = 0;
+
+    // Edited splat buffer published by RenderNodeGsRender each frame
+    // (GsEditor::GetGsEditedBuffer()); empty until the editor has executed a
+    // stack. The floater detection node renders this buffer, so detection
+    // runs on what is actually on screen.
+    virtual void SetEditedSplatBuffer(const RENDER_NS::RenderHandleReference& buffer) = 0;
+    virtual RENDER_NS::RenderHandleReference GetEditedSplatBuffer() const = 0;
+
+    // Absolute (immutable-buffer) index of every slot of the published edited
+    // splat buffer (GsEditor::GetGsEditedSplatOrigIds()): slot i holds the
+    // splat with original index buffer[elementOffset + i]. An empty buffer
+    // means the slots still are in original order. A compaction assigns slots
+    // with GPU atomics, so the mapping changes with every replay that
+    // compacts -- compare GetEditReplayGeneration() before trusting slot-based
+    // results that were cached across frames.
+    virtual void SetEditedSplatOrigIds(const RENDER_NS::RenderHandleReference& buffer, uint32_t elementOffset) = 0;
+    virtual RENDER_NS::RenderHandleReference GetEditedSplatOrigIdBuffer() const = 0;
+    virtual uint32_t GetEditedSplatOrigIdOffset() const = 0;
+
+    // Incremented by RenderNodeGsRender whenever an edit stack replay executed
+    // a compaction, i.e. may have reordered the splat slots.
+    virtual void SetEditReplayGeneration(uint32_t generation) = 0;
+    virtual uint32_t GetEditReplayGeneration() const = 0;
 
     // Floater removal pipeline spans multiple frames (PREPARE -> SORT -> PEEL x15
     // -> COMPACT). When in progress, SaveToPLY must defer the export until the
