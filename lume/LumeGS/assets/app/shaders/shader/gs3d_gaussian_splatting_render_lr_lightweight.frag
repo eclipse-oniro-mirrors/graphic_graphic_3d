@@ -2,6 +2,10 @@
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_ARB_shading_language_420pack : enable
 
+// Lightweight SR LR render fragment shader: alpha-blends color into MRT 0 and
+// premultiplied per-gaussian SR attributes ({alpha * vSrParams, alpha}) into
+// MRT 1. No baked gradient, normal or depth; consumed by the SR compute pass.
+
 #include "common/gs_common.h"
 
 #include "render/shaders/common/render_compatibility_common.h"
@@ -15,9 +19,9 @@ layout(location = 3) in vec3 vSrParams;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAttrs;
 
-void main()
+void main(void)
 {
-    if(dot(vSquarePosition, vSquarePosition) > 1.0f){
+    if(dot(vSquarePosition,vSquarePosition) > 1.0f){
         discard;
     }
 

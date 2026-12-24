@@ -134,8 +134,8 @@ struct GsEdgeMinMaxPushConstantStruct {
 };
 
 // Lightweight SR (Direct Attribute Rendering) compute shader push constant.
-// Used by gs3d_lightweight_sr.comp for the folded-convolution + billinear
-// residual SR pipeline. Carries the YUV->RGB calibration matix.
+// Used by gs3d_lightweight_sr.comp for the folded-convolution + bilinear
+// residual SR pipeline. Carries the YUV->RGB calibration matrix.
 struct GsLightweightSrPushConstantStruct {
     vec2 viewportSize;
     uint jitterIndex;

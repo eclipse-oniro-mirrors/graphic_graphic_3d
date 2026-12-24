@@ -274,7 +274,9 @@ struct GsObjectLoadData {
     BASE_NS::vector<GsSplatDataPacked> gsVerticesDataPacked;
     BASE_NS::vector<GsSplatDataTilePacked> gsDataPacked;
 
-    // Per-gaussian SR attributes.
+    // Per-gaussian SR attributes. Never populated at runtime; the live copy is
+    // GsObjectLoadDataExt::srParams (compacted by CullTransparentGaussians,
+    // uploaded to a GPU SSBO at descriptor set 0 binding 2).
     BASE_NS::vector<BASE_NS::Math::Vec3> srParams;
 
     // these will be moved to GsRenderData
@@ -408,10 +410,16 @@ struct GsRenderData {
     BASE_NS::shared_ptr<GsTilePool> tilePool;
     bool isTiled { false };
 
-    // SR low-resolution (LR) base-rednering resources
+    // SR low-resolution (LR) base-rendering resources: the base gaussian pass
+    // runs at  LR = HR / srScale, and the SR compute pass upsamples to HR.
     RENDER_NS::RenderHandleReference lrColorTargetHandle; // RGBA8 LR
 
-    // YUV -> RGB calibration matrix loaded from gs3d_t3h_clib_<scene>.bin
+    // YUV -> RGB calibration matrix loaded from gs3d_t3h_calib_<scene>.bin
+    // (48 bytes = 12 floats: 3x3 row-major + 3 bias). Consumed by
+    // ExecuteLightweightSr push constant.
+    // Default: BT.601 inverse (YUV→RGB). Computed from the forward RGB→YUV
+    // constants hardcoded in gs3d_lightweight_sr.comp. The calib.bin file
+    // stores the FORWARD matrix, so we skip loading it and use this default.
     BASE_NS::Math::Vec4 calibMrow0 { 1.0f, 0.0f, 1.402f, -0.701f };
     BASE_NS::Math::Vec4 calibMrow1 { 1.0f, -0.344f, -0.714f, 0.529f };
     BASE_NS::Math::Vec4 calibMrow2 { 1.0f, 1.772f, 0.0f, -0.886f };
@@ -419,13 +427,17 @@ struct GsRenderData {
     // SR upscale factor: LR = HR / srScale.
     uint32_t srScale { 4u };
 
+    // lightweight SR (Direct Attribute Rendering) pipeline resources: per-gaussian
+    // srParams SSBO, folded convolution kernel SSBO ([16 * in_ch * k * k] float32)
+    // and the RGBA16F LR attrs MRT target (premultiplied-alpha blended, read by
+    // gs3d_lightweight_sr.comp).
     RENDER_NS::RenderHandleReference srParamsHandle;
     RENDER_NS::RenderHandleReference foldedKernelHandle;
     RENDER_NS::RenderHandleReference attrsTargetHandle;
 
-    // Lightweight SR runtime parameters
-    uint32_t srInChannels { 4u };
-    uint32_t srKernelSize { 1u };
+    // Lightweight SR runtime parameters (from gs3d_sr_kernel_{scene}.json).
+    uint32_t srInChannels { 4u };       // 1 (Y) + 3 * K (attrs), K=1 -> 4
+    uint32_t srKernelSize { 1u };       // folded kernel spatial size k (ts_k1_bk1 -> 1)
     bool lightweightSrEnabled { false };
     bool srParamsLoaded { false };
     bool foldedKernelLoaded { false };
@@ -483,7 +495,9 @@ public:
     virtual float GetXegUpscaleFactor() const = 0;
     virtual void SetXegUpscaleFactor(float factor) = 0;
 
-    // Lightweight SR (Direct Attribute Rendering) runtime flag
+    // Lightweight SR (Direct Attribute Rendering) runtime flag.
+    // When true, the GS render node uses the lightweight SR pipeline:
+    // LR render (color + attrs MRT) ->folded-convolution SR compute pass.
     virtual void SetLightweightSrEnabled(bool enable) = 0;
     virtual bool GetLightweightSrEnabled() const = 0;
     virtual bool IsLightweightSrActive() const = 0;

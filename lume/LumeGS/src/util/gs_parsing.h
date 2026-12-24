@@ -791,8 +791,8 @@ inline float SanitizeFilter3D(const float filter3D)
 }
 
 // Parse a PLY vertex in the FullHarmonics + filter3D + sr_params format
-// (66 perperties). Same as ParseGSFullHarmonics plus filter3D (astcOffset.z)
-// and sr_params (loadData->srParams). Used by the lightweight SR pipeline
+// (66 properties). Same as ParseGSFullHarmonics plus filter3D (astcOffset.z)
+// and sr_params (loadData->srParams). Used by the lightweight SR pipeline.
 bool  ParseGSFullHarmonicsWithFilterAndSrParams(const size_t baseOffset, const size_t ii, const size_t headerEndIdx,
     uint8_t* plyFileData, GS::GsObjectLoadDataExt* loadData, bool enableScoreCulling, GS::GsPrimitive& primitive,
     BASE_NS::Math::Vec3& aabbMin, BASE_NS::Math::Vec3& aabbMax)
@@ -802,9 +802,9 @@ bool  ParseGSFullHarmonicsWithFilterAndSrParams(const size_t baseOffset, const s
         static_cast<void*>(plyFileData +
             (headerEndIdx + (ii - baseOffset) * sizeof(PlyVertexDataWithFilterAndSrParams))),
         sizeof(PlyVertexDataWithFilterAndSrParams));
-    
+
     const Math::Vec3 scaleExp =
-        Math::Vec3(std::exp(vertexData.scale[0u]), std::exp(vertexData.scale[1u]), std::exp(vertexData.scale[2u]));
+        Math::Vec3(std::exp(vertexData.scale[0u]), std::exp(vertexData.scale[1u]), std::exp(vertexData.scale[2]));
     const float opacity = 1.0f / (1.0f + std::exp(-vertexData.opacity));
     const Math::Vec4 rotNorm = NormalizeQuat(Math::Vec4(vertexData.rotation));
 
@@ -825,7 +825,7 @@ bool  ParseGSFullHarmonicsWithFilterAndSrParams(const size_t baseOffset, const s
     data.covBColorPacked.w = *reinterpret_cast<float*>(&colorPacked);
     data.positionOpacity = Math::Vec4(Math::Vec3(vertexData.position), opacity);
 
-    // Store filter3D (Mobile3DGS 3D filtering opacity weight) into astcOffset.z
+    // Store filter3D (Mobile3DGS3 3D filtering opacity weight) into astcOffset.z
     // as a float bit-pattern.
     const float filter3DSanitized = SanitizeFilter3D(vertexData.filter3D);
     data.astcOffsetColor.z = *reinterpret_cast<const uint32_t*>(&filter3DSanitized);

@@ -90,8 +90,11 @@ struct GsObjectLoadDataExt {
     BASE_NS::vector<uint32_t> gaussianIndices;
     BASE_NS::vector<float> splatExtents;
     BASE_NS::vector<float> gaussianMaxScales;
-    
+
     // Per-gaussian SR attributes (sr_params_0/1/2) for the lightweight
+    // Direct-Attribute-Rendering SR pipeline. In PLY row order; compacted by
+    // CullTransparentGaussians to match the surviving gaussians. Uploaded to a
+    // separate GPU SSBO after culling.
     BASE_NS::vector<BASE_NS::Math::Vec3> srParams;
 };
 

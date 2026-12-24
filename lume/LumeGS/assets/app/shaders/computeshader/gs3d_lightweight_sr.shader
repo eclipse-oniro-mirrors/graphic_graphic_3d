@@ -1,5 +1,5 @@
 {
-    "compatibility_info" : {
+    "compatibility_info": {
         "version" : "22.00",
         "type" : "shader"
         },

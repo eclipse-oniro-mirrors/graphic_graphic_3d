@@ -961,6 +961,14 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
     }
 
     // Lightweight SR activation vs. render target state re-sync.
+    // Render targets are created on the first load and only rebuilt when the
+    // effective resolution changes. When an SR-enabled object loads after
+    // another GS object already created the render targets, neither rebuild
+    // path above triggers: RT0 keeps the gsScaleFactor-downscaled size and the 
+    // LR targets (GS3DLrColor_/GS3DAttrs_) are missing while the lightweight
+    // SR pass binds them as attachments. Detect the mismatch and rebuild
+    // (mirrors the resolution change path above). First-load scenes are not
+    // affected: SR flags are set before the targets are created.
     if (renderData && dataStoreGs_->IsLightweightSrActive() &&
         dataStoreGs_->GetGsScaleFactor() != 0xFFFFffffu && EntityUtil::IsValid(renderTargetHostEntity_)) {
         const bool lrTargetsMissing =
@@ -1497,7 +1505,15 @@ void GsSystem::OnComponentEvent(
 }
 
 // Lightweight SR (Direct Attribute Rendering) pipeline runtime API.
+// LoadFoldedKernel() reads gs3d_sr_kernel_<scene>.json (metadata) and .bin
+// (float32 folded kernel); LoadT3hCalib() reads gs3d_t3h_calib_<scene>.bin
+// (48 bytes = 12 floats); TryAutoLoadSrData() drives both for a loaded primitive.
+
 namespace {
+// Extracts the scene name from a GS model path.
+// "OhosRawFile://assetsgarden.ply"            -> "garden"
+// "OhosRawFile://assetsmodels/cat.ply"        -> "cat"
+// "OhosRawFile://assetsgarden_50w.ply"        -> "garden"
 BASE_NS::string ExtractSceneName(BASE_NS::string_view gsPath)
 {
     if (gsPath.empty()) {
@@ -1512,7 +1528,7 @@ BASE_NS::string ExtractSceneName(BASE_NS::string_view gsPath)
     }
     BASE_NS::string name(filename);
     const auto usPos = name.find_last_of('_');
-    if (usPos != BASE_NS::string_view::npos && usPos > 0) {
+    if (usPos != BASE_NS::string::npos && usPos > 0) {
         BASE_NS::string_view suffix = BASE_NS::string_view(name).substr(usPos + 1);
         if (suffix == "50w" || suffix == "100w" || suffix == "200w" || suffix == "sr") {
             name = name.substr(0, usPos);
@@ -1530,7 +1546,7 @@ struct SrKernelMetadata {
     BASE_NS::string kernelBinName;
 };
 
-// step 1 of LoadFoldedKernel(): reads and validates the kernel metadata JSON.
+// Step 1 of LoadFoldedKernel(): reads and validates the kernel metadata JSON.
 bool ReadSrKernelMetadata(IFileManager& fileManager, BASE_NS::string_view uri, BASE_NS::string_view sceneName,
     SrKernelMetadata& meta)
 {
@@ -1572,7 +1588,7 @@ bool ReadSrKernelMetadata(IFileManager& fileManager, BASE_NS::string_view uri, B
     return true;
 }
 
-// step 2 of LoadFoldedKernel(): reads the kernel binary and validation its size
+// Step 2 of LoadFoldedKernel(): reads the kernel binary and validates its size
 // against the metadata. Size validation rejects invalid sr_scale values.
 bool ReadSrKernelBinary(IFileManager& fileManager, const SrKernelMetadata& meta,
     BASE_NS::vector<uint8_t>& kernelData)
@@ -1594,6 +1610,7 @@ bool ReadSrKernelBinary(IFileManager& fileManager, const SrKernelMetadata& meta,
             static_cast<unsigned long long>(expectedLen));
         return false;
     }
+
     kernelData.resize(static_cast<size_t>(kernelLen));
     if (kernelFile->Read(kernelData.data(), kernelLen) != kernelLen) {
         CORE_LOG_E("LoadFoldedKernel: failed to read kernel bin");
@@ -1602,7 +1619,7 @@ bool ReadSrKernelBinary(IFileManager& fileManager, const SrKernelMetadata& meta,
     return true;
 }
 
-// step 2 of LoadFoldedKernel(): create the SSBO holding the folded kernel data.
+// Step 3 of LoadFoldedKernel(): creates the SSBO holding the folded kernel data.
 bool CreateSrKernelSsbo(RENDER_NS::IRenderContext& renderContext, BASE_NS::string_view sceneName,
     const BASE_NS::array_view<const uint8_t> kernelData, RENDER_NS::RenderHandleReference& outHandle)
 {
@@ -1614,7 +1631,6 @@ bool CreateSrKernelSsbo(RENDER_NS::IRenderContext& renderContext, BASE_NS::strin
     kernelDesc.memoryPropertyFlags = MemoryPropertyFlagBits::CORE_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     kernelDesc.engineCreationFlags = EngineBufferCreationFlagBits::CORE_ENGINE_BUFFER_CREATION_DYNAMIC_BARRIERS;
     kernelDesc.byteSize = static_cast<uint32_t>(kernelData.size());
-
     outHandle = gpuResourceMgr.Create(
         BASE_NS::string("GS3DFoldedKernel_") + BASE_NS::string(sceneName), kernelDesc, kernelData);
 
@@ -1631,21 +1647,26 @@ void GsSystem::TryAutoLoadSrData(const GsComponent& dfc, GS::GsRenderData* rende
     if (!renderData) {
         return;
     }
-    
+
     const BASE_NS::string sceneName = ExtractSceneName(dfc.gsPath);
     if (sceneName.empty()) {
-        CORE_LOG_W("TryAutoLoadSrData: cannot derive scene name from gsPath '%s'; SR disabled", dfc.gsPath.c_str());
+        CORE_LOG_W("TryAutoLoadSrData: cannot derive scene name from gsPath '%s'; SR disabled",
+            dfc.gsPath.c_str());
         return;
     }
 
     const BASE_NS::string kernelPath = dfc.srKernelPath.empty()
         ? ("OhosRawFile://assets/gs3d_sr_kernel_" + sceneName + ".json")
         : BASE_NS::string(dfc.srKernelPath);
-    
+
     bool kernelOk = LoadFoldedKernel(kernelPath, sceneName, renderData);
     if (kernelOk && renderData->srParamsLoaded) {
+        // Skip LoadT3hCalib: calib.bin stores the FORWARD (RGB→YUV) matrix,
+        // but the SR compute shader needs the INVERSE (YUV→RGB). Using the
+        // forward matrix as inverse produces a severe green tint. The default
+        // BT.601 inverse in calibMrow0/1/2 is the correct value.
         renderData->lightweightSrEnabled = true;
-        CORE_LOG_I("LoadFoldedKernel: lightweight SR armed (scene=%s, calib=BT601-inverse)", sceneName.c_str());
+        CORE_LOG_I("TryAutoLoadSrData: lightweight SR armed (scene=%s, calib=BT601-inverse)", sceneName.c_str());
         return;
     }
 
@@ -1667,7 +1688,7 @@ bool GsSystem::LoadT3hCalib(BASE_NS::string_view sceneName, GS::GsRenderData* re
 
     auto calibFile = fileManager.OpenFile(calibBinPath);
     if (!calibFile) {
-        CORE_LOG_E("LoadT3hCalib: failed to open calib '%s'", calibBinPath.c_str());
+        CORE_LOG_E("LoadT3hCalib: failed to open calib bin '%s'", calibBinPath.c_str());
         return false;
     }
     const uint64_t calibLen = calibFile->GetLength();
@@ -1696,7 +1717,6 @@ bool GsSystem::LoadFoldedKernel(BASE_NS::string_view uri, BASE_NS::string_view s
         CORE_LOG_E("LoadFoldedKernel: render context or GS data store not ready");
         return false;
     }
-
     if (!renderData) {
         CORE_LOG_E("LoadFoldedKernel: renderData is null");
         return false;

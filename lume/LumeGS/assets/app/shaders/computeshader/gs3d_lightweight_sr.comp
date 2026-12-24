@@ -2,18 +2,21 @@
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_ARB_shading_language_420pack : enable
 
-// Lightweight SR compute shader
+// Lightweight SR (Direct Attribute Rendering) compute shader.
+// Replaces the JM+edge+LUT pipeline with a single folded-convolution pass:
+// load a (WG+2)x(WG+2) Y/UV/alpha tile, then for each of 16 HR sub-pixels apply
+// folded convolution + optional bilinear Y residual + UV bilinear + YUV->RGB.
 
 #include "common/gs_common.h"
 #include "common/gs_struct_common.h"
 
-#define WG    GS_T3H_TGS
-#define TW    (WG + 2)
-#define TH    (WG + 2)
+#define WG     GS_T3H_TGS
+#define TW     (WG + 2)
+#define TH     (WG + 2)
 #define SR_SCALE 4
 
-layout(set = 0, binding = 0, rgba16f) readonly restrict uniform image2D uLrAttrs;
-layout(set = 0, binding = 1, rgba8) readonly restrict uniform image2D uLrColor;
+layout(set = 0, binding = 0, rgba16f)  readonly restrict uniform image2D uLrAttrs;
+layout(set = 0, binding = 1, rgba8)  readonly restrict uniform image2D uLrColor;
 layout(set = 0, binding = 2, std430) readonly restrict buffer uFoldedKernel {
     float kernelData[];
 };
@@ -34,7 +37,7 @@ const mediump float CALIB_RGB2YUV_CONST_V =  0.49999257f;
 
 shared mediump float s_y[TH][TW];
 shared mediump vec2  s_uv[TH][TW];
-shared mediump float s_a[TH][TW]; // Cache the lR alpha for bilinear interpolation of HR subpixels (step 1).
+shared mediump float s_a[TH][TW]; // Cache the LR alpha for bilinear interpolation of HR subpixels (Step 1).
 shared mediump float s_kernel[64]; // SR_SCALE^2 * max(srInChannels) = 16 * 4 = 64
 
 void main()
@@ -44,17 +47,20 @@ void main()
     int W = int(uPc.viewportSize.x);
     int H = int(uPc.viewportSize.y);
 
-    int gxg = int(gl_WorkGroupID.x) * WG;    
+    int gxg = int(gl_WorkGroupID.x) * WG;
     int gyg = int(gl_WorkGroupID.y) * WG;
     int li = int(gl_LocalInvocationIndex);
 
-    // ---- Cooperative Y + UV + A tileload: halo of 1 pixel on each side ----
+    // ---- Cooperative Y + UV + A tile load: halo of 1 pixel on each side ----
     for (int idx = li; idx < TW * TH; idx += WG * WG) {
-        int sy = idx / TW;        
+        int sy = idx / TW;
         int sx = idx % TW;
-        int lxClamp = clamp(gxg + sx - 1, 0, W - 1);        
+        int lxClamp = clamp(gxg + sx - 1, 0, W - 1);
         int lyClamp = clamp(gyg + sy - 1, 0, H - 1);
         mediump vec4 lrPx = imageLoad(uLrColor, ivec2(lxClamp, lyClamp));
+        // Un-premultiply alpha: the LR render target stores premultiplied colors.
+        // Threshold = 1 quantization step of RGBA8 (1/255): below it the pixel is
+        // effectively empty; keep rgb=0 to avoid amplifying quantization noise.
         mediump vec3 rgb = (lrPx.a >= (1.0 / 255.0)) ? lrPx.rgb / lrPx.a : vec3(0.0);
         s_y[sy][sx] = dot(rgb, CALIB_RGB2YUV_ROW0) + CALIB_RGB2YUV_CONST_Y;
         mediump float u601 = dot(rgb, CALIB_RGB2YUV_ROW1) + CALIB_RGB2YUV_CONST_U;
@@ -79,7 +85,9 @@ void main()
     int ty = int(gl_LocalInvocationID.y);
     const ivec2 px = ivec2(lx, ly);
 
-    // ----load and un-premultiply SR attributes ----
+    // ---- Load and un-premultiply SR attributes ----
+    // Threshold aligned with the color path above (1/255 = RGBA8 quantization
+    // step); below it rgb is treated as empty to avoid amplifying quant noise.
     const mediump vec4 attrsAccum = imageLoad(uLrAttrs, px);
     const mediump float attrWeight = attrsAccum.a;
     mediump vec3 srAttrs = vec3(0.0);
@@ -112,6 +120,7 @@ void main()
     inputChan[3] = srAttrs.z;
 
     // ---- For each of 16 HR sub-pixels: folded conv + bilinear residual + YUV->RGB ----
+    // out = Σ_ic kernel[idx * inCh * kSize * kSize + ic * kSize * kSize] * inputChan[ic]
     const bool useBilinearResidual = (uPc.bilinearResidual != 0u);
 
     for (int oc = 0; oc < SR_SCALE * SR_SCALE; ++oc) {
@@ -123,16 +132,16 @@ void main()
         {
             const uint kSq = kSize * kSize;
             for (uint ic = 0u; ic < inCh; ++ic) {
-                uint kIdx = oc * inCh *kSq + ic * kSq;
+                uint kIdx = oc * inCh * kSq + ic * kSq;
                 ySr += s_kernel[kIdx] * inputChan[ic];
             }
         }
 
-        // sub_pixel fractional offset (computed once per iteration)
+        // Sub-pixel fractional offset (computed once per iteration)
         const mediump float fx = float(sx) * 0.25 + 0.125;
         const mediump float fy = float(sy) * 0.25 + 0.125;
 
-        // Bilinear residual: add bilinear-interpolated Y at sub pixel position
+        // Bilinear residual: add bilinear-interpolated Y at sub-pixel position
         if (useBilinearResidual) {
             const mediump float yBilinear = mix(mix(y00, y10, fx), mix(y01, y11, fx), fy);
             ySr += yBilinear;
@@ -141,6 +150,9 @@ void main()
         // UV bilinear interpolation for this HR pixel
         const mediump vec2 chroma = mix(mix(uv00, uv10, fx), mix(uv01, uv11, fx), fy);
 
+        // Alpha bilinear interpolation with the same weights as Y/UV: keeps
+        // partially covered / background pixels transparent so the compositor
+        // can key through (fix: black background + hard-edged ellipses).
         const mediump float aHr = mix(mix(a00, a10, fx), mix(a01, a11, fx), fy);
 
         // YUV->RGB (inverse calib matrix from push constant)
@@ -151,12 +163,12 @@ void main()
             dot(uPc.Mrow1.xyz, yuv) + uPc.Mrow1.w,
             dot(uPc.Mrow2.xyz, yuv) + uPc.Mrow2.w
         );
-        
+
         uint ox = uint(SR_SCALE * lx + sx);
         uint oy = uint(SR_SCALE * ly + sy);
         // Output must be premultiplied RGB + straight alpha, matching the
-        // default 3DGS path's premultiplied output contract;
+        // default 3DGS path's premultiplied output contract.
         imageStore(uOutColor, ivec2(int(ox), int(oy)),
-                    vec4(clamp(rgb, 0.0, 1.0) * aHr, aHr));
+                   vec4(clamp(rgb, 0.0, 1.0) * aHr, aHr));
     }
 }
