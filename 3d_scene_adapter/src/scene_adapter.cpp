@@ -633,6 +633,10 @@ void SceneAdapter::OnWindowChange(const WindowChangeInfo& windowChangeInfo)
                 {},  // instance is not needed for eglCreateSurface or vkCreateSurfaceOHOS
             }};
         swapchainHandle_ = device.CreateSwapchainHandle(swapchainCreateInfo, swapchainHandle_, {});
+        // The swapchain created here already owns the window's buffer queue. Keep it: a camera
+        // activation must not recreate it and force the first frame to wait for a new buffer.
+        bitmapCleared_ = false;
+        clearCount_ = pipelineLength_;
 #ifdef __FG_MODULE__
         if (FG::FGModule::IsEnable()) {
             const auto& fg = FG::FGModule::GetConfig();
@@ -863,6 +867,29 @@ void SceneAdapter::RenderFunction()
 #endif
         }
         bitmapCleared_ = false;
+        clearCount_ = pipelineLength_;
+    }
+
+    // No camera is active on the window's render target: the scene is still loading (cold start after
+    // a flash, the pipeline cache being built) or was just rebuilt (recycled after idle). Clear the
+    // target to transparent instead of leaving the previous frame or a fresh uninitialized buffer
+    // there, and re-arm bitmapCleared_ so that the swapchain is recreated when a camera comes back.
+    if (!bitmapCleared_ && bitmap_ && activeCameraCount == 0) {
+        auto renderContext = engineInstance_.renderContext_;
+        if (!renderDataStoreDefaultStaging_ && renderContext) {
+            renderDataStoreDefaultStaging_ = BASE_NS::refcnt_ptr<RENDER_NS::IRenderDataStoreDefaultStaging>(
+                static_cast<RENDER_NS::IRenderDataStoreDefaultStaging*>(
+                    renderContext->GetRenderDataStoreManager()
+                        .GetRenderDataStore(RENDER_DATA_STORE_DEFAULT_STAGING)
+                        .get()));
+        }
+        if (renderDataStoreDefaultStaging_) {
+            renderDataStoreDefaultStaging_->ClearColorImage(bitmap_->GetRenderHandle(), { 0, 0, 0, 0 });
+        }
+        if (--clearCount_ == 0) {
+            bitmapCleared_ = true;
+            clearCount_ = pipelineLength_;
+        }
     }
 
     for (auto c : cams) {

@@ -187,6 +187,9 @@ protected:
     bool onWindowChanged_ = false;  // todo engine thread check
     static bool engineInitSuccessful_;
     bool bitmapCleared_ = true;
+    // Frames a clear of the window's render target takes to get the pipeline flushed.
+    static const int pipelineLength_ = 3;
+    int clearCount_ = pipelineLength_;
 
 #ifdef __FG_MODULE__
     RENDER_NS::RenderHandleReference FGColorOutputHandle_ = {};
