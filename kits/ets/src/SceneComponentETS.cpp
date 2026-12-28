@@ -48,7 +48,7 @@ namespace {
 const BASE_NS::unordered_map<BASE_NS::string_view, BASE_NS::vector<BASE_NS::string_view>>& GetStaticComponentMapping()
 {
     static const BASE_NS::unordered_map<BASE_NS::string_view, BASE_NS::vector<BASE_NS::string_view>> map = {
-        {"RenderConfigurationComponent", {"shadowType", "shadowQuality", "shadowSmoothness", "renderingFlags"} };
+        {"RenderConfigurationComponent", {"shadowType", "shadowQuality", "shadowSmoothness", "renderingFlags"}},
     };
     return map;
 }
@@ -69,7 +69,7 @@ bool ShouldExposeToJS(BASE_NS::string_view componentName, BASE_NS::string_view p
     const auto& map = GetStaticComponentMapping();
     auto it = map.find(componentName);
     if (it == map.end()) {
-        return true;  //
+        return true;
     }
     const auto& mapping = it->second;
     return std::find(mapping.begin(), mapping.end(), propertyName) != mapping.end();

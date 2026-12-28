@@ -30,7 +30,7 @@ class SceneComponentRecord extends Record<string, ComponentPropertyType> {
         this.sc = sc;
     }
 
-    private isEnginekey(key: string): boolean {
+    private isEngineKey(key: string): boolean {
         return this.sc.getPropertyKeys().includes(key);
     }
 
@@ -60,11 +60,11 @@ class SceneComponentRecord extends Record<string, ComponentPropertyType> {
     }
 
     override $_get(key: string): ComponentPropertyType | undefined {
-        return this.isEnginekey(key) ? this.sc.getComponentProperty(key) : this.local.get(key);
+        return this.isEngineKey(key) ? this.sc.getComponentProperty(key) : this.local.get(key);
     }
 
     override $_set(key: string, value: ComponentPropertyType): void {
-        if (this.isEnginekey(key)) {
+        if (this.isEngineKey(key)) {
             this.sc.setComponentProperty(key, value);
         } else {
             this.local.set(key, value);
