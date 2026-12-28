@@ -15,9 +15,13 @@
 
 #include "SceneComponentImpl.h"
 
+#include "ColorImpl.h"
 #include "ImageImpl.h"
+#include "QuaternionImpl.h"
+#include "property_proxy/ColorProxy.h"
 #include "property_proxy/ImageProxy.h"
 #include "property_proxy/PropertyProxy.h"
+#include "property_proxy/QuatProxy.h"
 #include "Vec2Impl.h"
 #include "property_proxy/Vec2Proxy.h"
 #include "Vec3Impl.h"
@@ -109,6 +113,21 @@ int32_t SceneComponentImpl::getPropertySize()
         return ::taihe::optional<::SceneTH::ComponentPropertyType>(
             std::in_place, ::SceneTH::ComponentPropertyType::make_t_f64(proxy->GetValue()));
     }
+    if (META_NS::IsCompatibleWith<uint32_t>(prop)) {
+        auto proxy = static_pointer_cast<PropertyProxy<uint32_t>>(propProxy);
+        return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+            std::in_place, ::SceneTH::ComponentPropertyType::make_t_f64(proxy->GetValue()));
+    }
+    if (META_NS::IsCompatibleWith<int64_t>(prop)) {
+        auto proxy = static_pointer_cast<PropertyProxy<int64_t>>(propProxy);
+        return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+            std::in_place, ::SceneTH::ComponentPropertyType::make_t_f64(static_cast<double>(proxy->GetValue())));
+    }
+    if (META_NS::IsCompatibleWith<uint64_t>(prop)) {
+        auto proxy = static_pointer_cast<PropertyProxy<uint64_t>>(propProxy);
+        return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+            std::in_place, ::SceneTH::ComponentPropertyType::make_t_f64(static_cast<double>(proxy->GetValue())));
+    }
     if (META_NS::IsCompatibleWith<BASE_NS::Math::Vec2>(prop)) {
         auto proxy = static_pointer_cast<Vec2Proxy>(propProxy);
         ::SceneTypes::Vec2 result = ::taihe::make_holder<Vec2Impl, ::SceneTypes::Vec2>(proxy);
@@ -127,8 +146,24 @@ int32_t SceneComponentImpl::getPropertySize()
         return ::taihe::optional<::SceneTH::ComponentPropertyType>(
             std::in_place, ::SceneTH::ComponentPropertyType::make_t_vec4(result));
     }
+    if (META_NS::IsCompatibleWith<BASE_NS::Color>(prop)) {
+        auto proxy = static_pointer_cast<ColorProxy>(propProxy);
+        ::SceneTypes::Color result = ::taihe::make_holder<ColorImpl, ::SceneTypes::Color>(proxy);
+        return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+            std::in_place, ::SceneTH::ComponentPropertyType::make_t_color(result));
+    }
+    if (META_NS::IsCompatibleWith<BASE_NS::Math::Quat>(prop)) {
+        auto proxy = static_pointer_cast<QuatProxy>(propProxy);
+        ::SceneTypes::Quaternion result = ::taihe::make_holder<QuaternionImpl, ::SceneTypes::Quaternion>(proxy);
+        return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+            std::in_place, ::SceneTH::ComponentPropertyType::make_t_quaternion(result));
+    }
     if (META_NS::IsCompatibleWith<SCENE_NS::IImage::Ptr>(prop)) {
         auto proxy = static_pointer_cast<ImageProxy>(propProxy);
+        if (!proxy->GetValue()) {
+            return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+                std::in_place, ::SceneTH::ComponentPropertyType::make_nValue());
+        }
         std::shared_ptr<ImageETS> imageETS = std::make_shared<ImageETS>(proxy->GetValue());
         ::SceneResources::Image result = ::taihe::make_holder<ImageImpl, ::SceneResources::Image>(imageETS);
         return ::taihe::optional<::SceneTH::ComponentPropertyType>(
@@ -343,6 +378,14 @@ void SceneComponentImpl::setComponentProperty(::taihe::string_view key, ::SceneT
         ::SceneTypes::Vec4 vec4 = value.get_t_vec4_ref();
         sceneComponentETS_->SetProperty(
             name, BASE_NS::Math::Vec4(vec4->getX(), vec4->getY(), vec4->getZ(), vec4->getW()));
+    } else if (value.holds_t_color()) {
+        ::SceneTypes::Color color = value.get_t_color_ref();
+        sceneComponentETS_->SetProperty(
+            name, BASE_NS::Color(color->getR(), color->getG(), color->getB(), color->getA()));
+    } else if (value.holds_t_quaternion()) {
+        ::SceneTypes::Quaternion quat = value.get_t_quaternion_ref();
+        sceneComponentETS_->SetProperty(
+            name, BASE_NS::Math::Quat(quat->getX(), quat->getY(), quat->getZ(), quat->getW()));
     } else if (value.holds_t_scene_resource()) {
         SetPropertyFromSceneResource(name, value.get_t_scene_resource_ref());
     } else if (value.holds_t_string_arr()) {
