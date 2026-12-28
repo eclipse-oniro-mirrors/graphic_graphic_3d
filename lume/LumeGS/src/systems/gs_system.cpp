@@ -964,7 +964,7 @@ bool GsSystem::Update(bool frameRenderingQueued, uint64_t time, uint64_t delta)
     // Render targets are created on the first load and only rebuilt when the
     // effective resolution changes. When an SR-enabled object loads after
     // another GS object already created the render targets, neither rebuild
-    // path above triggers: RT0 keeps the gsScaleFactor-downscaled size and the 
+    // path above triggers: RT0 keeps the gsScaleFactor-downscaled size and the
     // LR targets (GS3DLrColor_/GS3DAttrs_) are missing while the lightweight
     // SR pass binds them as attachments. Detect the mismatch and rebuild
     // (mirrors the resolution change path above). First-load scenes are not

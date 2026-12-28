@@ -410,11 +410,11 @@ struct GsRenderData {
     BASE_NS::shared_ptr<GsTilePool> tilePool;
     bool isTiled { false };
 
-    // SR low-resolution (LR) base-rendering resources: the base gaussian pass
-    // runs at  LR = HR / srScale, and the SR compute pass upsamples to HR.
+    // SR Low-resolution (LR) base-rendering resources: the base gaussian pass
+    // runs at LR = HR / srScale, and the SR compute pass upsamples to HR.
     RENDER_NS::RenderHandleReference lrColorTargetHandle; // RGBA8 LR
 
-    // YUV -> RGB calibration matrix loaded from gs3d_t3h_calib_<scene>.bin
+    // YUV->RGB calibration matrix loaded from gs3d_t3h_calib_<scene>.bin
     // (48 bytes = 12 floats: 3x3 row-major + 3 bias). Consumed by
     // ExecuteLightweightSr push constant.
     // Default: BT.601 inverse (YUV→RGB). Computed from the forward RGB→YUV
@@ -427,7 +427,7 @@ struct GsRenderData {
     // SR upscale factor: LR = HR / srScale.
     uint32_t srScale { 4u };
 
-    // lightweight SR (Direct Attribute Rendering) pipeline resources: per-gaussian
+    // Lightweight SR (Direct Attribute Rendering) pipeline resources: per-gaussian
     // srParams SSBO, folded convolution kernel SSBO ([16 * in_ch * k * k] float32)
     // and the RGBA16F LR attrs MRT target (premultiplied-alpha blended, read by
     // gs3d_lightweight_sr.comp).
@@ -497,7 +497,7 @@ public:
 
     // Lightweight SR (Direct Attribute Rendering) runtime flag.
     // When true, the GS render node uses the lightweight SR pipeline:
-    // LR render (color + attrs MRT) ->folded-convolution SR compute pass.
+    // LR render (color + attrs MRT) -> folded-convolution SR compute pass.
     virtual void SetLightweightSrEnabled(bool enable) = 0;
     virtual bool GetLightweightSrEnabled() const = 0;
     virtual bool IsLightweightSrActive() const = 0;

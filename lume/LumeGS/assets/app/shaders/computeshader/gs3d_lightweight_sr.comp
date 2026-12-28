@@ -15,7 +15,7 @@
 #define TH     (WG + 2)
 #define SR_SCALE 4
 
-layout(set = 0, binding = 0, rgba16f)  readonly restrict uniform image2D uLrAttrs;
+layout(set = 0, binding = 0, rgba16f) readonly restrict uniform image2D uLrAttrs;
 layout(set = 0, binding = 1, rgba8)  readonly restrict uniform image2D uLrColor;
 layout(set = 0, binding = 2, std430) readonly restrict buffer uFoldedKernel {
     float kernelData[];
@@ -37,7 +37,7 @@ const mediump float CALIB_RGB2YUV_CONST_V =  0.49999257f;
 
 shared mediump float s_y[TH][TW];
 shared mediump vec2  s_uv[TH][TW];
-shared mediump float s_a[TH][TW]; // Cache the LR alpha for bilinear interpolation of HR subpixels (Step 1).
+shared mediump float s_a[TH][TW];   // Cache the LR alpha for bilinear interpolation of HR subpixels (Step 1).
 shared mediump float s_kernel[64]; // SR_SCALE^2 * max(srInChannels) = 16 * 4 = 64
 
 void main()

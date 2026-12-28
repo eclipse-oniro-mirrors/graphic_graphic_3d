@@ -23,6 +23,7 @@ ohos_unittest("lume_gs_test") {
   
   sources = [
     "src/GsTest.cpp",
+    "src/GsSrTest.cpp",
     "../mock/ai_edit_loader_stub.cpp",
   ]
 

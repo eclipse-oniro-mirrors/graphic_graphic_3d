@@ -144,7 +144,7 @@ static void CreateLightweightSrTargets(GS::GsRenderData* renderData, const GS::G
         // LR color target: RGBA8 UNORM (matches gs3d_lightweight_sr.comp binding 1
         // which declares `layout(... rgba8) ... uLrColor`). Must NOT inherit desc
         // format here - desc was changed to R16G16_SFLOAT in CreateGaussianRenderTargets for the depth
-        // target, and may also be R16G16B16A16_UNORM if use16bitSurfaceTarget is true.
+        // target, and may also be R16G16B16A16_SFLOAT if use16bitSurfaceTarget is true.
         // Either mismatch would cause missing channels (B/A lost) and color distortion.
         GpuImageDesc lrColorDesc = desc;
         lrColorDesc.format = Format::BASE_FORMAT_R8G8B8A8_UNORM;
@@ -203,7 +203,7 @@ void CreateGaussianRenderTargets(GS::GsRenderData* renderData, const GS::GsLoadC
         // With gsScaleFactor > 1 the SR compute rotates its HR output across
         // RT0-RT3 for TAA accumulation (RenderNodeGsRender::ExecuteLightweightSr),
         // so RT1/2/3 must be full renderSize - 2x2 placeholders would cause
-        // imageStore out-of-bounds writes and garbage reads in the compositor
+        // imageStore out-of-bounds writes and garbage reads in the compositor.
         if (renderData->lightweightSrEnabled && loadCtx.dataStoreGs_->GetGsScaleFactor() == 1u) {
             desc.width = 2u;
             desc.height = 2u;
@@ -251,7 +251,7 @@ void CreateGsRenderImages(
     desc.height = depthSize;
     renderData->depthStoreCacheHandle = gpuResourceMgr.Create("GS3DDepthStorageCache_" + loadCtx.uniqueName, desc);
     // gs3d_lightweight_sr.comp binding 3 (uOutColor) declares its storage image
-    // as rgba8; binding an R16G16B16A16_UNORM view would mismatch the
+    // as rgba8; binding an R16G16B16A16_SFLOAT view would mismatch the
     // shader-declared format (undefined writes), so SR-active scenes stay RGBA8.
     desc.format = renderData->lightweightSrEnabled
         ? Format::BASE_FORMAT_R8G8B8A8_UNORM
