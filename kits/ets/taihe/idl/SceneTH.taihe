@@ -35,7 +35,7 @@ class SceneComponentRecord extends Record<string, ComponentPropertyType> {
     }
 
     private allKeys(): string[] {
-        const keys:string[] = this.sc.getPropertyKeys();
+        const keys: string[] = this.sc.getPropertyKeys();
         this.local.forEach((_value: ComponentPropertyType, key: string) => {
             keys.push(key);
         });

@@ -161,7 +161,8 @@ int32_t SceneComponentImpl::getPropertySize()
     if (META_NS::IsCompatibleWith<SCENE_NS::IImage::Ptr>(prop)) {
         auto proxy = static_pointer_cast<ImageProxy>(propProxy);
         if (!proxy->GetValue()) {
-            return std::nullopt;
+            return ::taihe::optional<::SceneTH::ComponentPropertyType>(
+                std::in_place, ::SceneTH::ComponentPropertyType::make_nValue());
         }
         std::shared_ptr<ImageETS> imageETS = std::make_shared<ImageETS>(proxy->GetValue());
         ::SceneResources::Image result = ::taihe::make_holder<ImageImpl, ::SceneResources::Image>(imageETS);

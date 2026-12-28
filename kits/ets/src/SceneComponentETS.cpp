@@ -53,7 +53,7 @@ const BASE_NS::unordered_map<BASE_NS::string_view, BASE_NS::vector<BASE_NS::stri
     return map;
 }
 
-bool ShouldExposeToJS(BASE_NS::string_view componentName, BASE_NS::string_view propertyName)
+bool ShouldExposeToETS(BASE_NS::string_view componentName, BASE_NS::string_view propertyName)
 {
     // Keep this in sync with the JS binding (kits/js/src/SceneComponentJS.cpp).
     if (componentName == "WeatherEffectComponent") {
@@ -120,7 +120,7 @@ void SceneComponentETS::AddProperties()
     for (auto&& prop : props) {
         auto sv = SCENE_NS::PropertyName(prop.name);
         std::string name(sv.data(), sv.size());
-        if (!ShouldExposeToJS(componentName, BASE_NS::string_view(name.c_str(), name.size()))) {
+        if (!ShouldExposeToETS(componentName, BASE_NS::string_view(name.c_str(), name.size()))) {
             continue;
         }
         propertyPaths_[name] = BASE_NS::move(prop.name);
