@@ -15,6 +15,9 @@
 
 #include "SceneComponentETS.h"
 
+#include <algorithm>
+#include <cctype>
+
 #include <meta/api/make_callback.h>
 #include <meta/interface/intf_metadata.h>
 #include <meta/interface/intf_task_queue.h>
@@ -40,6 +43,39 @@
 #include "Vec4Proxy.h"
 
 namespace OHOS::Render3D {
+namespace {
+
+const BASE_NS::unordered_map<BASE_NS::string_view, BASE_NS::vector<BASE_NS::string_view>>& GetStaticComponentMapping()
+{
+    static const BASE_NS::unordered_map<BASE_NS::string_view, BASE_NS::vector<BASE_NS::string_view>> map = {
+        {"RenderConfigurationComponent", {"shadowType", "shadowQuality", "shadowSmoothness", "renderingFlags"} };
+    };
+    return map;
+}
+
+bool ShouldExposeToJS(BASE_NS::string_view componentName, BASE_NS::string_view propertyName)
+{
+    // Keep this in sync with the JS binding (kits/js/src/SceneComponentJS.cpp).
+    if (componentName == "WeatherEffectComponent") {
+        return true;
+    }
+
+    if (!propertyName.empty() && std::isupper(propertyName[0])) {
+        // Some specific component wrappers in LumeScene expose ECS properties as LumeScene
+        // level properties (whose name starts with an upper case letter). Do not expose those.
+        return false;
+    }
+
+    const auto& map = GetStaticComponentMapping();
+    auto it = map.find(componentName);
+    if (it == map.end()) {
+        return true;  //
+    }
+    const auto& mapping = it->second;
+    return std::find(mapping.begin(), mapping.end(), propertyName) != mapping.end();
+}
+}  // namespace
+
 SceneComponentETS::SceneComponentETS(SCENE_NS::IComponent::Ptr comp, const std::string& name) : comp_(comp), name_(name)
 {
     AddProperties();
@@ -74,11 +110,19 @@ void SceneComponentETS::AddProperties()
     proxies_.clear();
     propertyPaths_.clear();
 
+    BASE_NS::string componentName;
+    if (auto obj = interface_cast<META_NS::IObject>(component)) {
+        componentName = obj->GetName();
+    }
+
     // Enumerate property names without creating engine value bridges
     auto props = component->EnumerateProperties();
     for (auto&& prop : props) {
         auto sv = SCENE_NS::PropertyName(prop.name);
         std::string name(sv.data(), sv.size());
+        if (!ShouldExposeToJS(componentName, BASE_NS::string_view(name.c_str(),name.size()))) {
+            continue;
+        }
         propertyPaths_[name] = BASE_NS::move(prop.name);
         keys_.push_back(std::move(name));
     }

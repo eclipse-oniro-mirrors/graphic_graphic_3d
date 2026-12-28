@@ -23,48 +23,66 @@ loadLibrary('scene_ani.z');
 
 class SceneComponentRecord extends Record<string, ComponentPropertyType> {
     private sc: SceneComponent;
+    // Same as the js
+    private local: Map<string, ComponentPropertyType> = new Map<string, ComponentPropertyType>();
 
     constructor(sc: SceneComponent) {
         this.sc = sc;
     }
 
+    private isEnginekey(key: string): boolean {
+        return this.sc.getPropertyKeys().includes(key);
+    }
+
+    private allKeys(): string[] {
+        const keys:string[] = this.sc.getPropertyKeys();
+        this.local.forEach((_value: ComponentPropertyType, key: string) => {
+            keys.push(key);
+        });
+        return keys;
+    }
+
     override get size(): int {
-        return this.sc.getPropertySize();
+        return this.sc.getPropertySize() + this.local.size;
     }
 
     override get(k: string, def: ComponentPropertyType): ComponentPropertyType {
-        return this.sc.getComponentProperty(k) ?? def;
+        return this.$_get(k) ?? def;
     }
 
     override get(k: string): ComponentPropertyType | undefined {
-        return this.sc.getComponentProperty(k);
+        return this.$_get(k);
     }
 
     override set(k: string, v: ComponentPropertyType): this {
-        this.sc.setComponentProperty(k, v);
+        this.$_set(k, v);
         return this;
     }
 
     override $_get(key: string): ComponentPropertyType | undefined {
-        return this.sc.getComponentProperty(key);
+        return this.isEnginekey(key) ? this.sc.getComponentProperty(key) : this.local.get(key);
     }
 
     override $_set(key: string, value: ComponentPropertyType): void {
-        this.sc.setComponentProperty(key, value);
+        if (this.isEnginekey(key)) {
+            this.sc.setComponentProperty(key, value);
+        } else {
+            this.local.set(key, value);
+        }
     }
 
     override keys(): IterableIterator<string> {
-        return new RecordIterator<string>(this.sc.getPropertyKeys(), (key: string) => key);
+        return new RecordIterator<string>(this.allKeys(), (key: string) => key);
     }
 
     override values(): IterableIterator<ComponentPropertyType> {
-        return new RecordIterator<ComponentPropertyType>(this.sc.getPropertyKeys(), 
-            (key: string) => this.sc.getComponentProperty(key)!);
+        return new RecordIterator<ComponentPropertyType>(this.allKeys(),
+            (key: string) => this.$_get(key)!);
     }
 
     override entries(): IterableIterator<[string, ComponentPropertyType]> {
-        return new RecordIterator<[string, ComponentPropertyType]>(this.sc.getPropertyKeys(),
-            (key: string) => [key, this.sc.getComponentProperty(key)!]);
+        return new RecordIterator<[string, ComponentPropertyType]>(this.allKeys(),
+            (key: string) => [key, this.$_get(key)!]);
     }
 }
 """)
@@ -73,7 +91,7 @@ class SceneComponentRecord extends Record<string, ComponentPropertyType> {
 
 from SceneResources use Shader, MaterialType, VariousMaterial, Animation, Environment, Image, ImageStream, MeshResource, Sampler, SceneResource, Effect, RenderTarget;
 from SceneNodes use Camera, LightType, LightTypeUnion, Light, Node, NodeType, Geometry, NodeOrNull, VariousNodesOrNull, VariousNodes;
-from SceneTypes use RenderingPipelineType, GeometryDefinitionType, Vec2, Vec3, Vec4, ShadowAlgorithmType;
+from SceneTypes use Color, Quaternion, RenderingPipelineType, GeometryDefinitionType, Vec2, Vec3, Vec4, ShadowAlgorithmType;
 
 struct SceneResourceParameters {
     name: String;
@@ -175,6 +193,8 @@ union ComponentPropertyType {
     t_vec2: Vec2;
     t_vec3: Vec3;
     t_vec4: Vec4;
+    t_color: Color;
+    t_quaternion: Quaternion;
     t_scene_resource: SceneResource;
 
     t_string_arr: Array<String>;
@@ -193,8 +213,16 @@ interface SceneComponent {
     """)
 
     @!sts_inject_into_class("""
+    private propRecord: SceneComponentRecord | undefined = undefined;
+
     get property(): SceneComponentRecord {
-        return new SceneComponentRecord(this);
+        const record: SceneComponentRecord | undefined = this.propRecord;
+        if (record !== undefined) {
+            return record;
+        }
+        const created: SceneComponentRecord = new SceneComponentRecord(this);
+        this.propRecord = created;
+        return created;
     }
     """)
 
