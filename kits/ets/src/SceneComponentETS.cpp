@@ -120,7 +120,7 @@ void SceneComponentETS::AddProperties()
     for (auto&& prop : props) {
         auto sv = SCENE_NS::PropertyName(prop.name);
         std::string name(sv.data(), sv.size());
-        if (!ShouldExposeToJS(componentName, BASE_NS::string_view(name.c_str(),name.size()))) {
+        if (!ShouldExposeToJS(componentName, BASE_NS::string_view(name.c_str(), name.size()))) {
             continue;
         }
         propertyPaths_[name] = BASE_NS::move(prop.name);
