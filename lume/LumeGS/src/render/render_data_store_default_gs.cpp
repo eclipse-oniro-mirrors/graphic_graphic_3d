@@ -768,7 +768,7 @@ void RenderDataStoreDefaultGS::SetDirtyForGsModel(const uint32_t gsIdx, const bo
     primitives_[gsIdx].isDirty = isDirty;
 }
 
-// Lightweight SR (Direct Attribute Rendering) pipeline runtime flag
+// Lightweight SR (Direct Attribute Rendering) pipeline runtime flags.
 void RenderDataStoreDefaultGS::SetLightweightSrEnabled(bool enable)
 {
     if (auto* rd = GetGsRenderData()) {

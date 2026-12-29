@@ -31,12 +31,15 @@ public:
         BASE_NS::Math::Vec3 hitPoint { 0.0f, 0.0f, 0.0f };
         bool raycastDone { false };
     };
-    
-    // Lightweight SR (Direct Attribute Rendering) pipeline ------------------
+
+    // Lightweight SR (Direct Attribute Rendering) pipeline ---------------------
+    // Loads the folded convolution kernel metadata (JSON) and binary data (bin)
+    // from disk, uploads the kernel to a GPU SSBO, and stores runtime metadata
+    // in GsRenderData. Returns true on success.
     virtual bool LoadFoldedKernel(BASE_NS::string_view uri, BASE_NS::string_view sceneName,
         GS::GsRenderData* renderData) = 0;
-    
-    // Loads only the YUW= -> RGB calibration matrix. Returns ture on success.
+
+    // Loads only the YUV->RGB calibration matrix. Returns true on success.
     virtual bool LoadT3hCalib(BASE_NS::string_view sceneName, GS::GsRenderData* renderData) = 0;
 
 protected:

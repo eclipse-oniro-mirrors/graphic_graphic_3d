@@ -129,15 +129,15 @@ public:
     
     void ExecuteGaussianDebugDrawRenderPass(RENDER_NS::IRenderCommandList& cmdList, GS::GsRenderData* renderData);
 
-    // Lightweight SR LR render pass: render gaussin at LR into 2 MRT attachments.
+    // Lightweight SR LR render pass: renders gaussians at LR into 2 MRT attachments.
     void ExecuteGaussianRenderPassLightweight(RENDER_NS::IRenderCommandList& cmdList,
         const BASE_NS::Math::Mat4X4 viewMatrix, GS::GsRenderData* renderData, const bool isCpuSortDone);
-    // Lightweight sr compute pass folded-convolution + bilinear residual +
-    // UV bilinear + YUV->RGB. Single dispatch weites final RGBA to HR target.
+    // Lightweight SR compute pass: folded-convolution + bilinear residual +
+    // UV bilinear + YUV->RGB. Single dispatch writes final RGBA to HR target.
     void ExecuteLightweightSr(RENDER_NS::IRenderCommandList& cmdList, GS::GsRenderData* renderData);
-    // Bind the lightweight SR compute descriptor set (LR attrs/color, kernel, HR output).
+    // Binds the lightweight SR compute descriptor set (LR attrs/color, kernel, HR output).
     void BindLightweightSrDescriptorSet(RENDER_NS::IRenderCommandList& cmdList);
-    // Renturns the HR target for yje current jitter frame (RT0-RT3 when gsScaleFactor > 1)
+    // Returns the HR target for the current jitter frame (RT0-RT3 when gsScaleFactor > 1).
     RENDER_NS::RenderHandle GetJitteredGaussianRenderTarget() const;
 
     void ExecuteComputeSphericalHarmonics(RENDER_NS::IRenderCommandList& cmdList, GS::GsRenderData* renderData,
@@ -215,7 +215,7 @@ public:
         CompBinders precomputeProjection;
         CompBinders computeSphericalHarmonics;
         CompBinders updateRenderStatusUbo;
-        // Lightweght SR (Direct Attribute Rendering) compute shader binder.
+        // Lightweight SR (Direct Attribute Rendering) compute shader binder.
         CompBinders lightweightSr;
     };
 
@@ -335,7 +335,7 @@ private:
         RENDER_NS::RenderHandleReference gaussianRenderTargetStatusUbo;
 
         // Lightweight SR resources (invalid on non-SR scenes, intentionally not
-        // part of InValid()).
+        // part of IsValid()).
         RENDER_NS::RenderHandleReference srParamsHandle;
         RENDER_NS::RenderHandleReference foldedKernelHandle;
         RENDER_NS::RenderHandleReference attrsTargetHandle;

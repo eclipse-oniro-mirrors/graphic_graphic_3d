@@ -74,10 +74,13 @@ BEGIN_COMPONENT(IGsComponentManager, GsComponent)
     // enable or disable the depth pass. Necessary for hybrid rendering. Incurs a performance penalty.
     DEFINE_PROPERTY(bool, gsEnableDepthPass, "Enable GS depth pass", 0, false)
 
-    // Enanble lightweight neural-network super-resolution pipeline
+    // Enable lightweight neural-network super-resolution pipeline. When true,
+    // the system auto-loads the folded kernel JSON/BIN and SR params from PLY.
     DEFINE_PROPERTY(bool, enableSr, "Enable lightweight super-resolution", 0, true)
 
     // Optional override for the lightweight SR kernel metadata JSON path.
+    // When empty, the system auto-derives from scene name:
+    // "assets://gs3d_sr_kernel_{scene}.json"
     DEFINE_PROPERTY(BASE_NS::string, srKernelPath, "Lightweight SR kernel JSON path (empty=auto)", 0, "")
 
     // enable or disable the use of crop-box

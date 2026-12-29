@@ -134,19 +134,28 @@ static void CreateLightweightSrTargets(GS::GsRenderData* renderData, const GS::G
     // Lightweight SR LR render targets, created at LR = HR / srScale and only
     // allocated when lightweight SR is active.
     if (renderData->lightweightSrEnabled) {
+        // Integer division to match the render node dispatch size
+        // (RenderNodeGsRender::ExecuteGaussianRenderPassLightweight /
+        // ExecuteLightweightSr compute lrW/lrH the same way); ceil would make
+        // the targets larger than the dispatched render area.
         const uint32_t lrW = renderSize.x / renderData->srScale;
         const uint32_t lrH = renderSize.y / renderData->srScale;
 
+        // LR color target: RGBA8 UNORM (matches gs3d_lightweight_sr.comp binding 1
+        // which declares `layout(... rgba8) ... uLrColor`). Must NOT inherit desc
+        // format here - desc was changed to R16G16_SFLOAT in CreateGaussianRenderTargets for the depth
+        // target, and may also be R16G16B16A16_SFLOAT if use16bitSurfaceTarget is true.
+        // Either mismatch would cause missing channels (B/A lost) and color distortion.
         GpuImageDesc lrColorDesc = desc;
         lrColorDesc.format = Format::BASE_FORMAT_R8G8B8A8_UNORM;
         lrColorDesc.width = lrW;
         lrColorDesc.height = lrH;
         renderData->lrColorTargetHandle =
             gpuResourceMgr.Create("GS3DLrColor_" + loadCtx.uniqueName, lrColorDesc);
-        
+
         // SR attrs target: RGBA16F, LR, MRT, attachment 1 of the lightweight
         // gaussian render pass; accumulates per-gaussian srParams via
-        // premultiplied-alpha blending. Read by gs3d_lightweight_sr.comp
+        // premultiplied-alpha blending. Read by gs3d_lightweight_sr.comp.
         GpuImageDesc lrAttrsDesc;
         lrAttrsDesc.width = lrW;
         lrAttrsDesc.height = lrH;
@@ -189,6 +198,12 @@ void CreateGaussianRenderTargets(GS::GsRenderData* renderData, const GS::GsLoadC
         renderData->gaussianRenderTarget2 = gpuResourceMgr.Create("GS3DRenderTarget2_" + loadCtx.uniqueName, desc);
         renderData->gaussianRenderTarget3 = gpuResourceMgr.Create("GS3DRenderTarget3_" + loadCtx.uniqueName, desc);
     } else {
+        // With lightweight SR active and gsScaleFactor == 1 the SR compute only
+        // writes gaussianRenderTarget0, so RT1/2/3 stay as 2x2 placeholders.
+        // With gsScaleFactor > 1 the SR compute rotates its HR output across
+        // RT0-RT3 for TAA accumulation (RenderNodeGsRender::ExecuteLightweightSr),
+        // so RT1/2/3 must be full renderSize - 2x2 placeholders would cause
+        // imageStore out-of-bounds writes and garbage reads in the compositor.
         if (renderData->lightweightSrEnabled && loadCtx.dataStoreGs_->GetGsScaleFactor() == 1u) {
             desc.width = 2u;
             desc.height = 2u;
@@ -212,6 +227,7 @@ void CreateGaussianRenderTargets(GS::GsRenderData* renderData, const GS::GsLoadC
     desc.format = Format::BASE_FORMAT_R16G16_SFLOAT;
     renderData->gaussianRenderTargetDepth1 =
         gpuResourceMgr.Create("GS3DRenderTargetDepth1_" + loadCtx.uniqueName, desc);
+
     CreateLightweightSrTargets(renderData, loadCtx, renderSize, desc);
 }
 
@@ -234,6 +250,9 @@ void CreateGsRenderImages(
     desc.width = depthSize;
     desc.height = depthSize;
     renderData->depthStoreCacheHandle = gpuResourceMgr.Create("GS3DDepthStorageCache_" + loadCtx.uniqueName, desc);
+    // gs3d_lightweight_sr.comp binding 3 (uOutColor) declares its storage image
+    // as rgba8; binding an R16G16B16A16_SFLOAT view would mismatch the
+    // shader-declared format (undefined writes), so SR-active scenes stay RGBA8.
     desc.format = renderData->lightweightSrEnabled
         ? Format::BASE_FORMAT_R8G8B8A8_UNORM
         : (renderData->use16bitSurfaceTarget ? Format::BASE_FORMAT_R16G16B16A16_SFLOAT
@@ -242,6 +261,9 @@ void CreateGsRenderImages(
         ImageUsageFlagBits::CORE_IMAGE_USAGE_SAMPLED_BIT | ImageUsageFlagBits::CORE_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
         ImageUsageFlagBits::CORE_IMAGE_USAGE_STORAGE_BIT | ImageUsageFlagBits::CORE_IMAGE_USAGE_TRANSFER_DST_BIT;
 
+    // When lightweight SR is active, the SR compute produces the final HR image
+    // at full viewport resolution. Skip gsScaleFactor so render targets are
+    // created at full resolution (srScale alone determines the LR downscale).
     const float scaleFactor = renderData->lightweightSrEnabled
         ? 1.0f
         : static_cast<float>(loadCtx.dataStoreGs_->GetGsScaleFactor());
@@ -1049,7 +1071,8 @@ GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRender
             loadData.gaussianMaxScales.resize(numGaussians);
         }
     }
-    // Allocate srParams buffer for the lightweight sr format.
+
+    // Allocate srParams buffer for the lightweight SR format.
     if (formatType == PlyFormatType::FullHarmonicsFilterSrParams) {
         loadData.srParams.resize(numGaussians);
     }
@@ -1262,8 +1285,8 @@ GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRender
     }
 
     // Upload srParams to GPU SSBO for the lightweight SR pipeline. Must stay
-    // beolow CullTransparentGaussians, which compacts loadData.srParams to match
-    // the sutviving gaussians.
+    // below CullTransparentGaussians, which compacts loadData.srParams to match
+    // the surviving gaussians.
     if (formatType == PlyFormatType::FullHarmonicsFilterSrParams && !loadData.srParams.empty()) {
         RENDER_NS::IGpuResourceManager& gpuResourceMgr = loadCtx.renderContext_->GetDevice().GetGpuResourceManager();
         const uint32_t srByteSize = static_cast<uint32_t>(loadData.srParams.size()) * sizeof(BASE_NS::Math::Vec3);
@@ -1273,7 +1296,7 @@ GS::GsPrimitive GS::LoadGaussianData(const BASE_NS::string& gsPath, GS::GsRender
             BASE_NS::string("GS3DSrParams_") + BASE_NS::string(loadCtx.uniqueName),
             srByteSize, srDataView,
             BufferUsageFlagBits::CORE_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-            BufferUsageFlagBits::CORE_BUFFER_USAGE_TRANSFER_DST_BIT,
+                BufferUsageFlagBits::CORE_BUFFER_USAGE_TRANSFER_DST_BIT,
             MemoryPropertyFlagBits::CORE_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         CORE_LOG_I("srParams uploaded: %u gaussians", static_cast<uint32_t>(loadData.srParams.size()));
         renderData->srParamsLoaded = true;

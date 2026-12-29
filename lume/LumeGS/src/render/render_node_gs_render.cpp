@@ -1809,7 +1809,6 @@ void RenderNodeGsRender::ExecuteFrame(RENDER_NS::IRenderCommandList& cmdList)
         }
     }
 
-    // NOTE: this means we don't currently support SHs for LSGS, but can fix in the future!
     const bool canComputeSh = !renderData->isTiled && hasSphericalHarmonics && shInputsSupported &&
                               RENDER_NS::RenderHandleUtil::IsValid(gsRenderShaders_.computeSphericalHarmonics);
 
@@ -2230,7 +2229,7 @@ void RenderNodeGsRender::PrecomputeGsFrameData(RENDER_NS::IRenderCommandList& cm
 
     GsRenderPushConstantStruct pc {};
  
-    const float renderScale = static_cast<float>(dataStore_->IsLightweightSrActive())
+    const float renderScale = dataStore_->IsLightweightSrActive()
         ? 1.0f
         : static_cast<float>(dataStore_->GetRenderScaleFactor());
     pc.viewportSize.x = static_cast<float>(scissorDesc_.extentWidth) / renderScale;
@@ -3845,11 +3844,16 @@ void RenderNodeGsRender::ExecuteBackendFrame(
 RenderNodeGsRender::~RenderNodeGsRender() = default;
 #endif
 
+// Lightweight SR LR render pass: renders gaussians at LR into 2 MRT attachments
+// (color + srParams attrs) with premultiplied-alpha blending; no gradient,
+// normal or depth.
 void RenderNodeGsRender::ExecuteGaussianRenderPassLightweight(RENDER_NS::IRenderCommandList& cmdList,
     const Math::Mat4X4 viewMatrix, GS::GsRenderData* renderData, const bool isCpuSortDone)
 {
+    // Defense in depth (paired with ExecuteLightweightSr): LoadFoldedKernel()
+    // rejects invalid sr_scale values, but never divide by srScale == 0 below.
     if (renderData->srScale == 0u) {
-        CORE_LOG_E("ExecuteGaussianRenderPassLightweight: srScale is 0, skipping LR render pass.");
+        CORE_LOG_E("ExecuteGaussianRenderPassLightweight: srScale is 0, skipping LR render pass");
         return;
     }
 
@@ -3861,11 +3865,11 @@ void RenderNodeGsRender::ExecuteGaussianRenderPassLightweight(RENDER_NS::IRender
 
     // Attachment 0: LR color target
     gsRenderLrLightweightPass_.renderPassDesc.attachmentHandles[0] = gsHandlesCache_.lrColorTargetHandle.GetHandle();
-    // Attachment 1: alpha-blended SR attributes (RGBS16F, LR)
+    // Attachment 1: alpha-blended SR attributes (RGBA16F, LR)
     gsRenderLrLightweightPass_.renderPassDesc.attachmentHandles[1] = gsHandlesCache_.attrsTargetHandle.GetHandle();
 
     const uint32_t numGs = dataStore_->GetNumActiveGs();
-    const ViewportDesc viewportDesc { 0.f, 0.f, static_cast<float>(lrW), static_cast<float>(lrH), 0.f, 1.f};
+    const ViewportDesc viewportDesc { 0.f, 0.f, static_cast<float>(lrW), static_cast<float>(lrH), 0.f, 1.f };
     const ScissorDesc scissorDesc { 0u, 0u, lrW, lrH };
 
     gsRenderLrLightweightPass_.renderPassDesc.renderArea.extentWidth = lrW;
@@ -3888,7 +3892,11 @@ void RenderNodeGsRender::ExecuteGaussianRenderPassLightweight(RENDER_NS::IRender
 
     gsRenderLrLightweightSet0_->BindBuffer(0u, cameraUniformBufferHandle_.GetHandle(), 0);
     gsRenderLrLightweightSet0_->BindBuffer(1u, gsDynamicDataUniformBufferHandle_.GetHandle(), 0);
+    // Binding 2: storage_buffer (uSrParams) - per-gaussian SR attributes.
     gsRenderLrLightweightSet0_->BindBuffer(2u, gsHandlesCache_.srParamsHandle.GetHandle(), 0);
+    // Binding 3: storage_buffer (inSortedIndices) - the sorted index buffer
+    // consumed by this frame's precompute pass. Ping-pong selection must stay
+    // identical to the inSortedIndices binding in PrecomputeGsFrameData.
     gsRenderLrLightweightSet0_->BindBuffer(3u,
         indexPingPong_ ? gsHandlesCache_.gsIndicesRef2.GetHandle() : gsHandlesCache_.gsIndicesRef.GetHandle(), 0);
     
@@ -3913,13 +3921,21 @@ void RenderNodeGsRender::ExecuteGaussianRenderPassLightweight(RENDER_NS::IRender
     cmdList.EndRenderPass();
 }
 
+// Binds the lightweight SR compute descriptor set: LR attrs/color inputs,
+// folded kernel SSBO, and the jittered HR output target (binding 0-3)
+// extracted from ExecuteLightweightSr.
 void RenderNodeGsRender::BindLightweightSrDescriptorSet(RENDER_NS::IRenderCommandList& cmdList)
 {
     auto& bind = bindersGsRender_.lightweightSr;
 
+    // binding 0: LR  attrs (alpha-blended srParams, RGBA16F)
     bind.set0->BindImage(0u, gsHandlesCache_.attrsTargetHandle.GetHandle());
+    // binding 1: LR  color (RGBA8, gaussian render output)
     bind.set0->BindImage(1u, gsHandlesCache_.lrColorTargetHandle.GetHandle());
+    // binding 2: folded kernel SSBO (float32)
     bind.set0->BindBuffer(2u, gsHandlesCache_.foldedKernelHandle.GetHandle(), 0);
+    // binding 3: HR display output - writes to gaussianRenderTarget[jitter]
+    // for TAA accumulation (4 jittered frames → compositor blends RT0-RT3).
     bind.set0->BindImage(3u, GetJitteredGaussianRenderTarget());
 
     const auto& set0Handle = bind.set0->GetDescriptorSetHandle();
@@ -3927,6 +3943,9 @@ void RenderNodeGsRender::BindLightweightSrDescriptorSet(RENDER_NS::IRenderComman
     cmdList.BindDescriptorSet(0, set0Handle);
 }
 
+// Returns the HR gaussian render target for the current jitter frame:
+// RT0-RT3 when gsScaleFactor > 1 (TAA accumulation), otherwise RT0.
+// Extracted from ExecuteLightweightSr (binding 3 output selection).
 RenderHandle RenderNodeGsRender::GetJitteredGaussianRenderTarget() const
 {
     RenderHandle outHandle = gsHandlesCache_.gaussianRenderTarget0.GetHandle();
@@ -3951,7 +3970,7 @@ RenderHandle RenderNodeGsRender::GetJitteredGaussianRenderTarget() const
     return outHandle;
 }
 
-// Lightweight SR computePass: folded-convolution + bilinear residual +
+// Lightweight SR compute pass: folded-convolution + bilinear residual +
 // UV bilinear + YUV->RGB. Single dispatch writes final RGBA to HR target.
 void RenderNodeGsRender::ExecuteLightweightSr(
     RENDER_NS::IRenderCommandList& cmdList, GS::GsRenderData* renderData)
@@ -3964,7 +3983,7 @@ void RenderNodeGsRender::ExecuteLightweightSr(
         return;
     }
 
-    // Defence in depth: LoadFoldedKernel() reject invalid sr_scale values, but
+    // Defense in depth: LoadFoldedKernel() rejects invalid sr_scale values, but
     // never divide by srScale == 0 below.
     if (renderData->srScale == 0u) {
         CORE_LOG_E("ExecuteLightweightSr: srScale is 0, skipping SR compute");
@@ -3982,7 +4001,7 @@ void RenderNodeGsRender::ExecuteLightweightSr(
 
     BindLightweightSrDescriptorSet(cmdList);
 
-    // push constant: viewport + SR porams + YUV->RGB calibration matrix
+    // Push constant: viewport + SR params + YUV->RGB calibration matrix
     GsLightweightSrPushConstantStruct pc {};
 
     pc.viewportSize.x = static_cast<float>(width);

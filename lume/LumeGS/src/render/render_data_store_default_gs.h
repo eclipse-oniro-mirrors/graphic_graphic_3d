@@ -101,8 +101,8 @@ struct PlyVertexDataRestrictedHarmonicsMinimalV3 {
     float shs[3]; // spherical harmonics
 };
 
-// PLY veretx layout for lightweight SR (Direct Attribute Rendering) format.
-// 66 propertise: position/normal/shs[48]/opacity/scale/rotation + filter3D + sr_params_0/0/2.
+// PLY vertex layout for lightweight SR (Direct Attribute Rendering) format.
+// 66 properties: position/normal/shs[48]/opacity/scale/rotation + filter3D + sr_params_0/1/2.
 struct PlyVertexDataWithFilterAndSrParams {
     float position[3];
     float normal[3];
@@ -111,7 +111,7 @@ struct PlyVertexDataWithFilterAndSrParams {
     float scale[3];
     float rotation[4];
     float filter3D;
-    float srParams[3];
+    float srParams[3]; // lightweight SR per-gaussian attributes [x, y, z]
 };
 
 enum class PlyFormatType {
@@ -259,7 +259,7 @@ public:
     void DisableUBOCopyFlagForGsModel(const uint32_t gsIdx) override;
     void SetDirtyForGsModel(const uint32_t gsIdx, const bool isDirty) override;
 
-    // Lightweight SR (Direct Attribute Rendering) pipeline runtime flag
+    // Lightweight SR (Direct Attribute Rendering) pipeline runtime flags.
     void SetLightweightSrEnabled(bool enable) override;
     bool GetLightweightSrEnabled() const override;
     bool IsLightweightSrActive() const override;
