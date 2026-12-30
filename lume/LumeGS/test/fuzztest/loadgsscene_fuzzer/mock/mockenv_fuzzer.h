@@ -156,10 +156,6 @@ public:
     void UnregisterPath(BASE_NS::string_view protocol, BASE_NS::string_view uri) override;
     CORE_NS::IFilesystem::Ptr CreateROFilesystem(const void* const data, uint64_t size) override;
     CORE_NS::IFilesystem* GetFilesystem(BASE_NS::string_view protocol) const override;
-    BASE_NS::string GetCanonicalUri(BASE_NS::string_view uri) const override
-    {
-        return {};
-    }
 
 private:
     mutable std::mutex mutex_;
